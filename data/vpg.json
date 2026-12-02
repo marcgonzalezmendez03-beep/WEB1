@@ -1,37 +1,46 @@
 {
   "source_url": "https://virtualprogaming.com/league/quinta-division-c",
-  "verified_at": "2026-12-01T02:28:02.825061+00:00",
+  "verified_at": "2026-12-02T02:54:53.926888+00:00",
   "matches": [],
   "standings": [
     {
       "position": "1",
       "team": "PULCHRA CLUB",
-      "played": "27",
+      "played": "29",
+      "won": "—",
+      "drawn": "—",
+      "lost": "—",
+      "points": "73"
+    },
+    {
+      "position": "2",
+      "team": "GOLL DAMM",
+      "played": "29",
       "won": "—",
       "drawn": "—",
       "lost": "—",
       "points": "70"
     },
     {
-      "position": "2",
-      "team": "GOLL DAMM",
-      "played": "27",
+      "position": "3",
+      "team": "LA FAMILIA",
+      "played": "28",
       "won": "—",
       "drawn": "—",
       "lost": "—",
-      "points": "66"
+      "points": "65"
     },
     {
-      "position": "3",
-      "team": "LA FAMILIA",
-      "played": "26",
+      "position": "4",
+      "team": "FC CHAMPANPRO",
+      "played": "30",
       "won": "—",
       "drawn": "—",
       "lost": "—",
       "points": "59"
     },
     {
-      "position": "4",
+      "position": "5",
       "team": "LOS INKAPACES",
       "played": "28",
       "won": "—",
@@ -40,108 +49,99 @@
       "points": "59"
     },
     {
-      "position": "5",
-      "team": "FUT Laurel",
-      "played": "27",
-      "won": "—",
-      "drawn": "—",
-      "lost": "—",
-      "points": "55"
-    },
-    {
       "position": "6",
-      "team": "FC CHAMPANPRO",
-      "played": "27",
-      "won": "—",
-      "drawn": "—",
-      "lost": "—",
-      "points": "50"
-    },
-    {
-      "position": "7",
-      "team": "BARRIADA SUR",
+      "team": "FUT Laurel",
       "played": "28",
       "won": "—",
       "drawn": "—",
       "lost": "—",
-      "points": "46"
+      "points": "58"
+    },
+    {
+      "position": "7",
+      "team": "BARRIADA SUR",
+      "played": "30",
+      "won": "—",
+      "drawn": "—",
+      "lost": "—",
+      "points": "49"
     },
     {
       "position": "8",
       "team": "MODO DIABLO FC",
-      "played": "27",
+      "played": "29",
+      "won": "—",
+      "drawn": "—",
+      "lost": "—",
+      "points": "43"
+    },
+    {
+      "position": "9",
+      "team": "LOS INTOCABLES",
+      "played": "28",
+      "won": "—",
+      "drawn": "—",
+      "lost": "—",
+      "points": "41"
+    },
+    {
+      "position": "10",
+      "team": "NORDIKA ESPORTS",
+      "played": "29",
       "won": "—",
       "drawn": "—",
       "lost": "—",
       "points": "40"
     },
     {
-      "position": "9",
+      "position": "11",
+      "team": "ZENITHF FC",
+      "played": "30",
+      "won": "—",
+      "drawn": "—",
+      "lost": "—",
+      "points": "39"
+    },
+    {
+      "position": "12",
       "team": "EBDJ MSFS ESPORTS",
-      "played": "26",
+      "played": "28",
       "won": "—",
       "drawn": "—",
       "lost": "—",
       "points": "38"
     },
     {
-      "position": "10",
-      "team": "NORDIKA ESPORTS",
-      "played": "27",
-      "won": "—",
-      "drawn": "—",
-      "lost": "—",
-      "points": "36"
-    },
-    {
-      "position": "11",
-      "team": "LOS INTOCABLES",
-      "played": "26",
-      "won": "—",
-      "drawn": "—",
-      "lost": "—",
-      "points": "35"
-    },
-    {
-      "position": "12",
-      "team": "80TAZO ESPORTS",
-      "played": "27",
-      "won": "—",
-      "drawn": "—",
-      "lost": "—",
-      "points": "35"
-    },
-    {
       "position": "13",
-      "team": "ZENITHF FC",
-      "played": "26",
+      "team": "80TAZO ESPORTS",
+      "played": "28",
       "won": "—",
       "drawn": "—",
       "lost": "—",
-      "points": "33"
+      "points": "38"
     },
     {
       "position": "14",
+      "team": "MACAW ESPORTS",
+      "played": "28",
+      "won": "—",
+      "drawn": "—",
+      "lost": "—",
+      "points": "31"
+    },
+    {
+      "position": "15",
       "team": "DUCKS STRIKERS",
-      "played": "27",
+      "played": "28",
       "won": "—",
       "drawn": "—",
       "lost": "—",
       "points": "30"
     },
     {
-      "position": "15",
-      "team": "GOLDENLIONS FC",
-      "played": "26",
-      "won": "—",
-      "drawn": "—",
-      "lost": "—",
-      "points": "28"
-    },
-    {
       "position": "16",
-      "team": "MACAW ESPORTS",
-      "played": "26",
+      "team": "GOLDENLIONS FC",
+      "played": "28",
       "won": "—",
       "drawn": "—",
       "lost": "—",
@@ -150,7 +150,7 @@
     {
       "position": "17",
       "team": "GENESIS ESPORTS",
-      "played": "25",
+      "played": "27",
       "won": "—",
       "drawn": "—",
       "lost": "—",
@@ -159,7 +159,7 @@
     {
       "position": "18",
       "team": "TREQUARTISTA",
-      "played": "27",
+      "played": "28",
       "won": "—",
       "drawn": "—",
       "lost": "—",
@@ -168,7 +168,7 @@
     {
       "position": "19",
       "team": "CADIZ ACADEMY",
-      "played": "24",
+      "played": "26",
       "won": "—",
       "drawn": "—",
       "lost": "—",
@@ -177,7 +177,7 @@
     {
       "position": "20",
       "team": "ONIBI ESPORTS [A1]",
-      "played": "26",
+      "played": "27",
       "won": "—",
       "drawn": "—",
       "lost": "—",
