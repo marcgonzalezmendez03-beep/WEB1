@@ -1,6 +1,6 @@
 {
   "source_url": "https://virtualprogaming.com/league/quinta-division-c",
-  "verified_at": "2026-12-04T08:00:43.540778+00:00",
+  "verified_at": "2026-12-05T07:59:24.034524+00:00",
   "matches": [],
   "standings": [
     {
@@ -95,6 +95,15 @@
     },
     {
       "position": "11",
+      "team": "EBDJ MSFS ESPORTS",
+      "played": "34",
+      "won": "—",
+      "drawn": "—",
+      "lost": "—",
+      "points": "47"
+    },
+    {
+      "position": "12",
       "team": "80TAZO ESPORTS",
       "played": "32",
       "won": "—",
@@ -103,22 +112,13 @@
       "points": "44"
     },
     {
-      "position": "12",
+      "position": "13",
       "team": "ZENITHF FC",
       "played": "32",
       "won": "—",
       "drawn": "—",
       "lost": "—",
       "points": "43"
-    },
-    {
-      "position": "13",
-      "team": "EBDJ MSFS ESPORTS",
-      "played": "32",
-      "won": "—",
-      "drawn": "—",
-      "lost": "—",
-      "points": "41"
     },
     {
       "position": "14",
@@ -159,7 +159,7 @@
     {
       "position": "18",
       "team": "TREQUARTISTA",
-      "played": "31",
+      "played": "32",
       "won": "—",
       "drawn": "—",
       "lost": "—",
@@ -168,7 +168,7 @@
     {
       "position": "19",
       "team": "CADIZ ACADEMY",
-      "played": "29",
+      "played": "30",
       "won": "—",
       "drawn": "—",
       "lost": "—",
