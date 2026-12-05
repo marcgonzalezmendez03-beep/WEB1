@@ -8,14 +8,25 @@ export function createBroadcast3D(){
  const rim=new T.PointLight(0xff1748,1800,90);rim.position.set(20,15,-25);scene.add(rim);
  const mat=(color:number)=>new T.MeshStandardMaterial({color,roughness:.65});
  const box=(parent:T.Object3D,w:number,h:number,d:number,x:number,y:number,z:number,m:T.Material)=>{const mesh=new T.Mesh(new T.BoxGeometry(w,h,d),m);mesh.position.set(x,y,z);mesh.castShadow=true;mesh.receiveShadow=true;parent.add(mesh);return mesh};
- const grass=[mat(0x164b35),mat(0x205d40)],white=mat(0xe1eee8),dark=mat(0x151925),seat=mat(0x591a30);
+ const turf=document.createElement('canvas');turf.width=turf.height=512;const tg=turf.getContext('2d')!;tg.fillStyle='#77966b';tg.fillRect(0,0,512,512);let seed=12345;const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296};for(let i=0;i<42000;i++){const x=rnd()*512,y=rnd()*512;tg.strokeStyle=i%2?'#b4c29b55':'#233e2855';tg.beginPath();tg.moveTo(x,y);tg.lineTo(x+rnd()*2-1,y-2-rnd()*5);tg.stroke()}const turfTex=new T.CanvasTexture(turf);turfTex.colorSpace=T.SRGBColorSpace;turfTex.wrapS=turfTex.wrapT=T.RepeatWrapping;turfTex.repeat.set(18,3);turfTex.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
+ const grass=[0x4c8051,0x65965c].map(color=>new T.MeshStandardMaterial({color,map:turfTex,roughness:.96,bumpMap:turfTex,bumpScale:.025})),white=mat(0xe1eee8),dark=mat(0x151925),concrete=mat(0x343b45),metal=new T.MeshStandardMaterial({color:0x626e80,metalness:.65,roughness:.4});
  for(let i=0;i<10;i++)box(scene,38,.12,6,0,-.08,-27+i*6,grass[i%2]);
+ box(scene,48,.25,70,0,-.23,0,dark);
  for(const x of [-19,19])box(scene,.12,.04,60,x,.02,0,white);
  for(const z of [-30,0,30])box(scene,38,.04,.12,0,.02,z,white);
- const circle=new T.Mesh(new T.RingGeometry(5.8,5.94,80),white);circle.rotation.x=-Math.PI/2;circle.position.y=.04;scene.add(circle);
- for(const z of [-30,30]){const sign=Math.sign(z);for(const x of [-10,10])box(scene,.12,.04,10,x,.03,z-sign*5,white);box(scene,20,.04,.12,0,.03,z-sign*10,white);for(const x of [-3.6,3.6])box(scene,.13,2.5,.13,x,1.25,z,white);box(scene,7.3,.13,.13,0,2.5,z,white)}
- for(let i=0;i<6;i++){for(const sign of [-1,1]){box(scene,2.2,1+i*.7,76,sign*(23+i*2.2),(.5+i*.35),0,i%2?seat:dark);box(scene,46,1+i*.7,2.2,0,.5+i*.35,sign*(34+i*2.2),i%2?seat:dark)}}
- const glow=new T.MeshBasicMaterial({color:0xffe6ed});for(const x of [-25,25])for(const z of [-34,34]){box(scene,.55,17,.55,x,8.5,z,dark);box(scene,5,1.5,.6,x,17,z,glow)}
+ const circle=new T.Mesh(new T.RingGeometry(5.8,5.94,96),white);circle.rotation.x=-Math.PI/2;circle.position.y=.04;scene.add(circle);
+ const netMat=new T.LineBasicMaterial({color:0xd9e4ed,transparent:true,opacity:.65});
+ for(const z of [-30,30]){const sign=Math.sign(z);for(const x of [-10,10])box(scene,.12,.04,10,x,.03,z-sign*5,white);box(scene,20,.04,.12,0,.03,z-sign*10,white);for(const x of [-5,5])box(scene,.1,.04,4,x,.03,z-sign*2,white);box(scene,10,.04,.1,0,.03,z-sign*4,white);
+ for(const x of [-3.6,3.6])box(scene,.13,2.5,.13,x,1.25,z,white);box(scene,7.3,.13,.13,0,2.5,z,white);
+ const verts:number[]=[];const line=(a:number[],b:number[])=>verts.push(...a,...b);const back=z+sign*2;
+ for(let i=0;i<=24;i++){const x=-3.6+i*.3;line([x,0,back],[x,2.5,back]);line([x,2.5,back],[x,2.5,z])}for(let i=0;i<=10;i++){const y=i*.25;line([-3.6,y,back],[3.6,y,back]);for(const x of [-3.6,3.6])line([x,y,z],[x,y,back])}for(let i=0;i<=8;i++){const zz=z+sign*i*.25;line([-3.6,2.5,zz],[3.6,2.5,zz]);for(const x of [-3.6,3.6])line([x,0,zz],[x,2.5,zz])}const ng=new T.BufferGeometry();ng.setAttribute('position',new T.Float32BufferAttribute(verts,3));scene.add(new T.LineSegments(ng,netMat));
+ }
+ const seatGeo=new T.BoxGeometry(.48,.16,.46,1,1,1),backGeo=new T.BoxGeometry(.48,.43,.09);const seatMat=new T.MeshStandardMaterial({color:0xffffff,roughness:.55});const transforms:{x:number;y:number;z:number;rot:number}[]=[];
+ for(let row=0;row<12;row++){const y=.6+row*.58;for(const sign of [-1,1]){const x=23+row*.93,z=34+row*.93;box(scene,.94,y,70+row*1.86,sign*x,y/2,0,concrete);box(scene,44+row*1.86,y,.94,0,y/2,sign*z,concrete);
+ for(let j=0;j<100;j++){if(j%25<3)continue;transforms.push({x:sign*x,y:y+.13,z:(j-49.5)*.65,rot:-sign*Math.PI/2})}for(let j=0;j<64;j++){if(j%16<2)continue;transforms.push({x:(j-31.5)*.65,y:y+.13,z:sign*z,rot:sign===1?Math.PI:0})}}}
+ const seats=new T.InstancedMesh(seatGeo,seatMat,transforms.length),backs=new T.InstancedMesh(backGeo,seatMat,transforms.length),dummy=new T.Object3D();transforms.forEach((v,i)=>{dummy.position.set(v.x,v.y,v.z);dummy.rotation.set(0,v.rot,0);dummy.updateMatrix();seats.setMatrixAt(i,dummy.matrix);dummy.translateZ(-.21);dummy.position.y+=.23;dummy.updateMatrix();backs.setMatrixAt(i,dummy.matrix);const col=new T.Color(rnd()>.2?0x98253c:0x252b37);seats.setColorAt(i,col);backs.setColorAt(i,col)});scene.add(seats,backs);
+ const led=new T.MeshBasicMaterial({color:0xe3294d});for(const sign of [-1,1]){box(scene,.25,.65,61,sign*20.8,.4,0,led);box(scene,39,.65,.25,0,.4,sign*31.7,led);box(scene,5,.45,85,sign*35,9.3,0,metal);box(scene,66,.45,5,0,9.3,sign*46,metal);for(let j=0;j<9;j++){box(scene,.4,9,.4,sign*37,4.5,-36+j*9,metal);box(scene,.4,9,.4,-28+j*7,4.5,sign*47,metal)}}
+ const glow=new T.MeshBasicMaterial({color:0xfff4e8});for(const x of [-32,32])for(const z of [-40,40]){box(scene,.55,17,.55,x,8.5,z,metal);box(scene,5,1.8,.6,x,17,z,dark);for(let i=0;i<8;i++)for(let j=0;j<3;j++)box(scene,.48,.42,.18,x-2.1+i*.6,16.4+j*.55,z+(z>0?-.38:.38),glow)}
  const fabric=document.createElement('canvas');fabric.width=512;fabric.height=512;const fg=fabric.getContext('2d')!;fg.fillStyle='#dedede';fg.fillRect(0,0,512,512);for(let y=0;y<512;y+=4){fg.fillStyle=y%8?'#d2d2d2':'#eeeeee';fg.fillRect(0,y,512,1)}for(let x=0;x<512;x+=4){fg.fillStyle='#ffffff22';fg.fillRect(x,0,1,512)}const weave=new T.CanvasTexture(fabric);weave.wrapS=weave.wrapT=T.RepeatWrapping;weave.repeat.set(3,3);
  const kit=new T.MeshStandardMaterial({color:0xe92447,roughness:.72,bumpMap:weave,bumpScale:.035});const trim=mat(0x11131a);const gold=new T.MeshStandardMaterial({color:0xe7c779,metalness:.65,roughness:.28});
  const people:T.Group[]=[];const labels:T.Sprite[]=[];const rings:T.Mesh[]=[];const numbers:T.Mesh<T.PlaneGeometry,T.MeshBasicMaterial>[]=[];
@@ -36,6 +47,6 @@ export function createBroadcast3D(){
  if(t<5){camera.position.set(36*Math.cos(t*.1),24,43*Math.sin(t*.1)+30);camera.lookAt(0,0,0)}else if(t<14){const u=(t-5)/9;const q=u*u*(3-2*u);camera.position.set(10*Math.cos(q*Math.PI),42-8*q,52-8*q);camera.lookAt(0,0,0)}else{const i=slots.indexOf(highlight);const p=i>=0&&highlight?people[i]:null;if(p){camera.position.set(p.position.x+5,4.5,p.position.z+9);camera.lookAt(p.position.x,2,p.position.z)}else{camera.position.set(28,18,37);camera.lookAt(0,0,0)}}
  renderer.render(scene,camera);return renderer.domElement;
  }
- function dispose(){scene.traverse(o=>{if(o instanceof T.Mesh){o.geometry.dispose();const ms=Array.isArray(o.material)?o.material:[o.material];ms.forEach(m=>{if(m instanceof T.MeshBasicMaterial)m.map?.dispose();m.dispose()})}if(o instanceof T.Sprite){o.material.map?.dispose();o.material.dispose()}});weave.dispose();renderer.dispose();renderer.forceContextLoss()}
+ function dispose(){scene.traverse(o=>{if(o instanceof T.Mesh){o.geometry.dispose();const ms=Array.isArray(o.material)?o.material:[o.material];ms.forEach(m=>{if(m instanceof T.MeshBasicMaterial)m.map?.dispose();m.dispose()})}if(o instanceof T.LineSegments)o.geometry.dispose();if(o instanceof T.Sprite){o.material.map?.dispose();o.material.dispose()}});turfTex.dispose();netMat.dispose();weave.dispose();renderer.dispose();renderer.forceContextLoss()}
  return {render,dispose};
 }
