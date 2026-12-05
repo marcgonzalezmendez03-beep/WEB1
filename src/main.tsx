@@ -16,7 +16,7 @@ const links: {id:Page;name:string;description:string;number:string}[] = [
  {id:'broadcast',name:'Broadcast Studio',description:'Previas y alineaciones animadas',number:'07'},
  {id:'videos',name:'Vídeos y clips',description:'Directos oficiales de Twitch · Intocables Studio',number:'06'}
 ];
-const players=[['ADRIAN','POR','1'],['GERARD','POR','20'],['ADRIAN','DFC','14'],['ISMAEL','DFC','4'],['PARRITA','DFC','5'],['LITO','DFC','24'],['JONATHAN','CAD','23'],['JACK','CAD','99'],['PENSUKU','CAI','19'],['MANUEL','CAR','18'],['LOREN','MC','29'],['MARC','MC','21'],['ELLIOT','MCO','11'],['BRIAN','EI','10'],['ERIC','DC','12'],['SAUL','ED','33']];
+const initialPlayers=[['ADRIAN','POR','1'],['GERARD','POR','20'],['ADRIAN','DFC','14'],['ISMAEL','DFC','4'],['PARRITA','DFC','5'],['LITO','DFC','24'],['JONATHAN','CAD','23'],['JACK','CAD','99'],['PENSUKU','CAI','19'],['MANUEL','CAR','18'],['LOREN','MC','29'],['MARC','MC','21'],['ELLIOT','MCO','11'],['BRIAN','EI','10'],['ERIC','DC','12'],['SAUL','ED','33']];
 function Standings({competition}:{competition:Competition}){
  const rows=competition.standings||[];
  if(!rows.length)return <div className="note">Clasificación pendiente de datos verificados. <a href={competition.id==='afj'?'https://www.eafcstats.es/competitions/259':competition.id==='vpg'?'https://virtualprogaming.com/league/quinta-division-c':'https://virtualprogaming.com/league/superliga-zero-spain'} target="_blank" rel="noreferrer">Ver fuente oficial ↗</a></div>;
@@ -145,7 +145,7 @@ async function exportLineup(formation:Formation,slots:(number|null)[],kit:Kit,sh
  }
  const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=file.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
 }
-function Lineup(){
+function Lineup({players}:{players:string[][]}){
  const [formation,setFormation]=useState<Formation>(()=>{try{const v=localStorage.getItem('li-formation');return v&&v in formations?v as Formation:'4-3-3'}catch{return '4-3-3'}});
  const [slots,setSlots]=useState<(number|null)[]>(()=>{try{const v=JSON.parse(localStorage.getItem('li-lineup')||'[]');return Array.isArray(v)?Array.from({length:11},(_,i)=>typeof v[i]==='number'&&v[i]>=0&&v[i]<1000?v[i]:null):Array(11).fill(null)}catch{return Array(11).fill(null)}});
  const [helpers,setHelpers]=useState<string[][]>(()=>{try{const v=JSON.parse(localStorage.getItem('li-helpers')||'[]');return Array.isArray(v)?v.filter((p:unknown)=>Array.isArray(p)&&typeof p[0]==='string'&&typeof p[2]==='string'):[]}catch{return []}});
@@ -340,6 +340,8 @@ function VideosClips(){
 }
 
 function App(){
+ const [players,setPlayers]=useState<string[][]>(initialPlayers);
+ useEffect(()=>{fetch('/api/roster',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('Plantilla no disponible');return r.json()}).then(d=>{if(Array.isArray(d.players))setPlayers(d.players)}).catch(()=>{});},[]);
  const [page,setPage]=useState<Page>('inicio');
  const [comps,setComps]=useState<Competition[]>([]);
  const [loading,setLoading]=useState(true);
@@ -354,7 +356,7 @@ function App(){
  {page==='plantilla'?<div className="players">{players.map(([name,pos,num],i)=><div className="player" key={i}><span className="num">{num}</span><div><strong>{name}</strong><small>{pos}</small></div></div>)}</div>:
  page==='broadcast'?<BroadcastStudio players={players} competitions={comps}/>:
  page==='videos'?<VideosClips/>:
- page==='alineacion'?<Lineup/>:
+ page==='alineacion'?<Lineup players={players}/>:
  page==='competiciones'?<div className="cards">{names.map(([id,name])=>{const c=comps.find(x=>x.id===id);return <article className="card" key={id}><div className="tag">COMPETICIÓN</div><h3>{name}</h3><p>{loading?'Cargando información…':c?.standings?.length?'Clasificación disponible: '+c.standings.length+' equipos.':'Clasificación pendiente de datos verificados.'}</p><button className="back" onClick={()=>go('clasificaciones')}>Ver clasificaciones →</button></article>})}</div>:
  page==='partidos'?<MatchCenter/>:
  <>{names.map(([id,name])=>{const c=comps.find(x=>x.id===id);return <section key={id} style={{marginBottom:42}}><h2 style={{fontFamily:'Barlow Condensed',fontSize:34,marginBottom:15}}>{name}</h2>{c?.standings?.length?<Standings competition={c}/>:<div className="note">{loading?'Cargando clasificación…':'Clasificación pendiente de datos verificados.'} <a href={id==='afj'?'https://www.eafcstats.es/competitions/259':id==='vpg'?'https://virtualprogaming.com/league/quinta-division-c':'https://virtualprogaming.com/league/superliga-zero-spain'} target="_blank" rel="noreferrer">Fuente oficial ↗</a></div>}</section>})}</>}

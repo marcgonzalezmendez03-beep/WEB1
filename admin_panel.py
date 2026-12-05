@@ -16,6 +16,7 @@ def valid_admin_password(password):
         return bool(configured) and hmac.compare_digest(password,configured)
     derived=hashlib.pbkdf2_hmac("sha256",password.encode(),bytes.fromhex(_ADMIN_SALT),260000).hex()
     return hmac.compare_digest(derived,_ADMIN_HASH)
+DEFAULT_ROSTER = [['ADRIAN','POR','1'],['GERARD','POR','20'],['ADRIAN','DFC','14'],['ISMAEL','DFC','4'],['PARRITA','DFC','5'],['LITO','DFC','24'],['JONATHAN','CAD','23'],['JACK','CAD','99'],['PENSUKU','CAI','19'],['MANUEL','CAR','18'],['LOREN','MC','29'],['MARC','MC','21'],['ELLIOT','MCO','11'],['BRIAN','EI','10'],['ERIC','DC','12'],['SAUL','ED','33']]
 LEAGUES = {"vpg":"VPG 5ª División", "afj":"AFJ 4ª División", "bronze":"Bronze Zero", "friendly":"Amistosos"}
 def conn():
     Path(DB).parent.mkdir(parents=True,exist_ok=True)
@@ -23,6 +24,8 @@ def conn():
     c.row_factory=sqlite3.Row
     c.execute("CREATE TABLE IF NOT EXISTS matches (id TEXT PRIMARY KEY, played_at TEXT, opponent TEXT, home_goals INTEGER, away_goals INTEGER, league TEXT, raw TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, salt TEXT NOT NULL, password_hash TEXT NOT NULL)")
+    c.execute("CREATE TABLE IF NOT EXISTS roster_state (id INTEGER PRIMARY KEY CHECK(id=1), players TEXT NOT NULL)")
+    c.execute("INSERT OR IGNORE INTO roster_state(id,players) VALUES(1,?)",(json.dumps(DEFAULT_ROSTER),))
     return c
 def signature(value):
     secret=_SESSION_KEY
@@ -43,6 +46,7 @@ def panel(req:Request):
         return page('<p>Acceso privado, sin correo electrónico.</p><form method="post" action="/admin/login"><input name="username" placeholder="Usuario" required autocomplete="username"><input name="password" type="password" placeholder="Contraseña" required autocomplete="current-password"><button>Entrar</button></form>')
     with conn() as c: rows=c.execute("SELECT * FROM matches ORDER BY played_at DESC").fetchall()
     parts=['<p><a href="/">← Volver a la web</a> · <a href="/admin/logout">Cerrar sesión</a></p><p>Clasifica los partidos obtenidos de la API. Los cambios se guardan al instante.</p><form method="post" action="/admin/refresh"><button>Actualizar partidos de FC 27</button></form><p><a href="/api/matches/import/status">Estado de la importación</a></p>']
+    parts.insert(0, '<p><a href="/admin/roster">Gestionar plantilla oficial →</a></p>')
     for r in rows:
         opts='<option value="">Sin clasificar</option>'+''.join('<option value="'+k+'"'+(' selected' if r["league"]==k else '')+'>'+v+'</option>' for k,v in LEAGUES.items())
         parts.append('<article><b>'+html.escape(r["opponent"] or "Rival desconocido")+'</b> · '+html.escape(r["played_at"] or "")+'<p>'+html.escape(str(r["home_goals"] if r["home_goals"] is not None else "—"))+' - '+html.escape(str(r["away_goals"] if r["away_goals"] is not None else "—"))+'</p><form method="post" action="/admin/assign"><input type="hidden" name="match_id" value="'+html.escape(r["id"],quote=True)+'"><select name="league">'+opts+'</select><button>Guardar liga</button></form></article>')
@@ -182,3 +186,49 @@ def detailed_matches():
         except (ValueError,TypeError):item["details"]={}
         matches.append(item)
     return {"leagues":LEAGUES,"matches":matches}
+
+POSITIONS = ("POR","DFC","LI","LD","CAI","CAD","CAR","MCD","MC","MCO","MI","MD","EI","ED","SD","DC")
+def roster_read(c):
+    return json.loads(c.execute("SELECT players FROM roster_state WHERE id=1").fetchone()[0])
+@router.get("/api/roster")
+def public_roster():
+    with conn() as c: return {"players":roster_read(c)}
+@router.get("/admin/roster",response_class=HTMLResponse)
+def roster_panel(req:Request):
+    guard(req)
+    with conn() as c: players=roster_read(c)
+    opts="".join("<option>"+p+"</option>" for p in POSITIONS)
+    parts=['<p><a href="/admin">← Panel de control</a> · <a href="/">Web</a></p><h2>Plantilla oficial</h2><p>Los cambios afectan a la plantilla pública, alineaciones y Broadcast Premium.</p><article><h3>Nuevo jugador</h3><form method="post" action="/admin/roster/add"><input name="name" required maxlength="40" placeholder="Nombre"><input name="number" type="number" min="0" max="99" required placeholder="Dorsal"><select name="position">'+opts+'</select><button>Añadir jugador</button></form></article>']
+    for name,pos,num in players:
+        parts.append('<article><b>#'+html.escape(num)+' · '+html.escape(name)+'</b> · '+html.escape(pos)+'<form method="post" action="/admin/roster/remove"><input type="hidden" name="number" value="'+html.escape(num,quote=True)+'"><label><input type="checkbox" required> Confirmar baja</label><button>Quitar jugador</button></form></article>')
+    return page("".join(parts))
+@router.post("/admin/roster/add")
+async def roster_add(req:Request):
+    from urllib.parse import parse_qs
+    guard(req)
+    d=parse_qs((await req.body()).decode())
+    name=d.get("name",[""])[0].strip().upper()
+    pos=d.get("position",[""])[0]
+    try: number=int(d.get("number",[""])[0])
+    except ValueError: raise HTTPException(400,"Dorsal inválido")
+    if not name or len(name)>40 or pos not in POSITIONS or not 0<=number<=99: raise HTTPException(400,"Datos inválidos")
+    with conn() as c:
+        c.commit()
+        c.execute("BEGIN IMMEDIATE")
+        players=roster_read(c)
+        if any(int(p[2])==number for p in players): raise HTTPException(409,"Dorsal ocupado")
+        players.append([name,pos,str(number)])
+        c.execute("UPDATE roster_state SET players=? WHERE id=1",(json.dumps(players),))
+    return RedirectResponse("/admin/roster",status_code=303)
+@router.post("/admin/roster/remove")
+async def roster_remove(req:Request):
+    from urllib.parse import parse_qs
+    guard(req)
+    d=parse_qs((await req.body()).decode())
+    number=d.get("number",[""])[0]
+    with conn() as c:
+        c.commit()
+        c.execute("BEGIN IMMEDIATE")
+        players=roster_read(c)
+        c.execute("UPDATE roster_state SET players=? WHERE id=1",(json.dumps([p for p in players if p[2]!=number]),))
+    return RedirectResponse("/admin/roster",status_code=303)
