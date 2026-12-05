@@ -31,7 +31,7 @@ export function paintBroadcast(g:CanvasRenderingContext2D,d:Data){
  g.save();g.globalAlpha=zoom;const halo=g.createRadialGradient(x,y,20,x,y,460);halo.addColorStop(0,accent+'55');halo.addColorStop(1,'#00000000');g.fillStyle=halo;g.fillRect(0,0,W,H);g.restore();
  shirt(x,y,size,featured[2]);
  const panel=ease((t-17.2)/1.4);g.save();g.globalAlpha=panel;g.translate((1-panel)*100,0);
- rect(950,300,8,480,accent);text('JUGADOR DESTACADO',990,355,36,accent);text(featured[0].toUpperCase(),990,500,108,'#fff','left',820);text('#'+featured[2]+'  /  '+featured[1],990,585,54,accent);rect(990,620,790,2,'#ffffff40');
+ rect(950,300,8,480,accent);text('JUGADOR DESTACADO',990,355,36,accent);text(featured[0].toUpperCase(),990,500,108,'#fff','left',820);text('#'+featured[2]+'  /  '+target.role,990,585,54,accent);rect(990,620,790,2,'#ffffff40');
  const words=d.stat.trim().split(/\s+/),lines:string[]=[];let line='';g.font='800 52px '+theme.font;for(const word of words){const next=line?line+' '+word:word;if(line&&g.measureText(next).width>790){lines.push(line);line=word}else line=next}if(line)lines.push(line);lines.slice(0,4).forEach((l,i)=>text(l,990,700+i*62,52,'#fff','left',790));g.restore();
  }
  }
