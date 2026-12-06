@@ -26,14 +26,14 @@ def normalize_match(row):
     mid=first(row,"matchId","match_id","id")
     # Without a source match ID, do not invent one: duplicates would be unsafe.
     if mid is None:return None
-    opponent=first(row,"opponentName","opponent","opponent_name")
+    opponent=first(row,"opponentName","opponent","opponent_name","opponentClubName","opponent_club_name")
     clubs=row.get("clubs")
     if not opponent and isinstance(clubs,dict):
         for cid,club in clubs.items():
             if isinstance(club,dict):
-                name=first(club,"name","clubName","club_name")
+                name=first(club,"name","clubName","club_name") or first(club.get("details"),"name","clubName","club_name")
                 if name and "intocables" not in str(name).casefold():opponent=name;break
-    played=first(row,"timestamp","date","played_at","matchDate")
+    played=first(row,"timestamp","date","played_at","matchDate","startTime","kickoff")
     if isinstance(played,(int,float)):
         played=datetime.fromtimestamp(played/1000 if played>1e11 else played,timezone.utc).isoformat()
     goals=first(row,"goals","goalsFor","home_goals")
@@ -60,9 +60,9 @@ def fetch_fc27():
     all_matches=[]
     for match_type in MATCH_TYPES:
         try:
-            matches=normalize_rows(api.get_club_matches(club_id,match_type=match_type,count=10))
+            matches=normalize_rows(api.get_club_matches(club_id,match_type=match_type,count=10,output="records"))
             try:
-                player_rows=normalize_rows(api.get_match_players(club_id,match_type=match_type,count=10,both_teams=True,all_columns=True,include_events=True))
+                player_rows=normalize_rows(api.get_match_players(club_id,match_type=match_type,count=10,both_teams=True,all_columns=True,include_events=True,output="records"))
             except Exception as exc:
                 log.warning("Estadísticas de jugadores no disponibles (%s): %s",match_type,exc)
                 player_rows=[]
