@@ -390,6 +390,53 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 @media(prefers-reduced-motion:reduce){.app *{transition:none!important;animation:none!important}}
 `;
 
+
+const clubEditorialStyle=`
+.app{background:#f3f2ef!important;color:#191b20}
+.header{background:#111217!important;color:white;border-bottom:4px solid #b91f36!important}
+.header .menu button.selected{background:transparent!important;border-bottom:3px solid #ed4358}
+.home{padding-top:28px!important}
+.home:before,.home:after{display:none!important}
+.club-hero{position:relative;isolation:isolate;overflow:hidden;background:linear-gradient(110deg,#111217 15%,#29232b 70%,#86182c);color:white;padding:clamp(28px,6vw,90px);min-height:380px;display:flex;flex-direction:column;justify-content:center;border-bottom:6px solid #bf233b}
+.club-hero:after{content:'';position:absolute;inset:0;z-index:-1;background:repeating-linear-gradient(120deg,transparent 0 70px,#ffffff08 71px 72px);pointer-events:none}
+.club-hero .hero-title{font-size:clamp(58px,9vw,125px)!important;margin:24px 0!important;line-height:.86!important}
+.club-hero .hero-title span{color:white!important}
+.club-hero .subtitle{color:#e0dce1!important;margin-bottom:12px!important}
+.club-hero .legend-hero-actions{margin-bottom:0}
+.club-hero .eyebrow{align-self:flex-start;background:transparent!important;border:0!important;padding:0!important;color:#ff9baa!important}
+.club-competitions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:#fff;border:1px solid #dedde0;margin:24px 0 40px}
+.club-competitions button{background:white;border:0;border-right:1px solid #dedde0;color:#17191e;text-align:left;padding:22px;min-width:0}
+.club-competitions button:last-child{border-right:0}
+.club-competitions small{display:block;color:#9e2034;font-weight:800;font-size:10px;letter-spacing:.08em;margin-bottom:8px}
+.club-competitions strong{display:block;font-size:17px}
+.legend-divider{color:#333!important;font-size:13px!important;letter-spacing:.1em!important}
+.legend-divider:after{background:#ccc!important}
+.tiles{gap:18px!important}
+.tile{background:#fff!important;color:#191b20!important;border:1px solid #dedde0!important;border-radius:0!important;min-height:160px!important;box-shadow:none!important}
+.tile h2{color:#191b20!important}
+.tile p{color:#555861!important}
+.tile:after{display:none!important}
+.section .title{color:#191b20!important;border-bottom:3px solid #b91f36;padding-bottom:18px}
+.section .eyebrow{color:#a51b32!important}
+.section>.back{color:#333!important}
+.section>.cards>.card,.section>.players>.player{background:white!important;color:#191b20!important;border:1px solid #dedde0!important;border-radius:0!important}
+.section>.cards>.card h3,.section>.players>.player strong{color:#191b20!important}
+.section>.cards>.card p,.section>.players>.player small{color:#555861!important}
+.section>.cards>.card .back{color:#a51b32!important}
+.section>.players>.player .num{color:#a51b32!important}
+.section .tablewrap{background:#fff!important;color:#191b20;border:1px solid #dedde0;border-radius:0}
+.section .standings th{background:#191b20!important;color:#fff!important}
+.section .standings td{border-color:#e4e3e5!important}
+.section .club-row{background:#f9e3e7!important}
+.section .standings-caption{color:#555861!important}
+.section .note{background:#fff!important;color:#333!important;border-left:3px solid #b91f36!important}
+.match-center,.lineup-layout{color:#fff}
+.match-center .note{color:#333!important}
+.lineup-controls label,.lineup-help{color:#444!important}
+.footer{background:#111217!important;color:#fff!important}
+@media(max-width:600px){.club-hero{min-height:300px;padding:24px}.club-hero .hero-title{font-size:clamp(44px,11vw,70px)!important}.club-competitions{grid-template-columns:1fr;margin:14px 0 24px}.club-competitions button{padding:14px;border-right:0;border-bottom:1px solid #dedde0}.club-competitions button:last-child{border-bottom:0}.club-competitions strong{font-size:14px}.tile{min-height:125px!important}}
+`;
+
 function App(){
  const [players,setPlayers]=useState<string[][]>(initialPlayers);
  useEffect(()=>{fetch('/api/roster',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('Plantilla no disponible');return r.json()}).then(d=>{if(Array.isArray(d.players))setPlayers(d.players)}).catch(()=>{});},[]);
@@ -401,8 +448,8 @@ function App(){
  useEffect(()=>{fetch('/api/competitions').then(r=>{if(!r.ok)throw new Error('API unavailable');return r.json()}).then(d=>setComps(Array.isArray(d.competitions)?d.competitions:[])).catch(()=>setComps([])).finally(()=>setLoading(false))},[]);
  const go=(p:Page)=>{setPage(p);window.scrollTo(0,0)};
  const names:[string,string][]=[['afj','AFJ · 4ª DIVISIÓN'],['vpg','VPG · 5ª DIVISIÓN'],['bronze','VPG · BRONZE ZERO']];
- return <div className="app"><style>{style}</style><style>{eliteStyle}</style><style>{legendaryStyle}</style><style>{professionalStyle}</style><header className="header"><div className="wrap head"><a href="#" className="logo" onClick={e=>{e.preventDefault();go('inicio')}}><span className="shield">LI</span> LOS INTOCABLES <em>FC 27</em></a><div className="account-actions">{account.logged_in?<><span className="account-name">👤 {account.username}</span>{account.is_admin&&<a className="account-btn" href="/admin">Panel de control</a>}<a className="account-btn account-muted" href="/logout">Salir</a></>:<a className="account-btn" href="/login">Iniciar sesión</a>}</div><nav className="menu" aria-label="Navegación principal"><button className={page==='inicio'?'selected':''} onClick={()=>go('inicio')}>Inicio</button>{links.map(x=><button key={x.id} className={page===x.id?'selected':''} onClick={()=>go(x.id)}>{x.name}</button>)}</nav></div></header>
- {page==='inicio'?<main className="wrap home"><div className="eyebrow">EST. 2026 <span style={{margin:"0 12px",opacity:.4}}> / </span> CLUBES PRO · FC 27</div><h1 className="hero-title">LOS <span>INTOCABLES.</span></h1><p className="subtitle">No seguimos la historia. La escribimos. Un escudo, una familia, una obsesión: competir hasta el último minuto.</p><div className="legend-hero-actions"><button onClick={()=>go("partidos")}>EXPLORAR PARTIDOS ↗</button><button onClick={()=>go("plantilla")}>CONOCE AL EQUIPO</button></div><div className="legend-divider">EL UNIVERSO INTOCABLE</div><div className="tiles">{links.map(x=><button className="tile" key={x.id} onClick={()=>go(x.id)}><div className="tile-top"><span>↗</span></div><h2>{x.name}</h2><p>{x.description}</p></button>)}</div></main>:
+ return <div className="app"><style>{style}</style><style>{eliteStyle}</style><style>{legendaryStyle}</style><style>{professionalStyle}</style><style>{clubEditorialStyle}</style><header className="header"><div className="wrap head"><a href="#" className="logo" onClick={e=>{e.preventDefault();go('inicio')}}><span className="shield">LI</span> LOS INTOCABLES <em>FC 27</em></a><div className="account-actions">{account.logged_in?<><span className="account-name">👤 {account.username}</span>{account.is_admin&&<a className="account-btn" href="/admin">Panel de control</a>}<a className="account-btn account-muted" href="/logout">Salir</a></>:<a className="account-btn" href="/login">Iniciar sesión</a>}</div><nav className="menu" aria-label="Navegación principal"><button className={page==='inicio'?'selected':''} onClick={()=>go('inicio')}>Inicio</button>{links.map(x=><button key={x.id} className={page===x.id?'selected':''} onClick={()=>go(x.id)}>{x.name}</button>)}</nav></div></header>
+ {page==='inicio'?<main className="wrap home"><div className="club-hero"><div className="eyebrow">EST. 2026 <span style={{margin:"0 12px",opacity:.4}}> / </span> CLUBES PRO · FC 27</div><h1 className="hero-title">LOS <span>INTOCABLES.</span></h1><p className="subtitle">Bienvenido a la web oficial de Los Intocables FC. Sigue al equipo, consulta los resultados y descubre nuestra plantilla.</p><div className="legend-hero-actions"><button onClick={()=>go("partidos")}>EXPLORAR PARTIDOS ↗</button><button onClick={()=>go("plantilla")}>CONOCE AL EQUIPO</button></div></div><div className="club-competitions">{names.map(([id,name])=><button key={id} onClick={()=>go("clasificaciones")}><small>COMPETICIÓN OFICIAL</small><strong>{name}</strong></button>)}</div><div className="legend-divider">EXPLORA EL CLUB</div><div className="tiles">{links.map(x=><button className="tile" key={x.id} onClick={()=>go(x.id)}><div className="tile-top"><span>↗</span></div><h2>{x.name}</h2><p>{x.description}</p></button>)}</div></main>:
  <main className="wrap section"><button className="back" onClick={()=>go('inicio')}>← Volver al inicio</button><div className="eyebrow" style={{marginTop:35}}>Los Intocables · FC 27</div><h1 className="title">{titles[page]}</h1>
  {page==='plantilla'?<div className="players">{players.map(([name,pos,num],i)=><div className="player" key={i}><span className="num">{num}</span><div><strong>{name}</strong><small>{pos}</small></div></div>)}</div>:
  page==='media'?<MediaHub players={players} competitions={comps}/>:page==='season'?<SeasonReveal players={players}/>:page==='broadcast'?<BroadcastStudio players={players} competitions={comps}/>:
