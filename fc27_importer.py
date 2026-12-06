@@ -5,7 +5,7 @@ import json
 import logging
 import os
 from datetime import datetime, timezone
-from admin_panel import conn
+from admin_panel import conn, classify_pending
 
 log=logging.getLogger(__name__)
 STATUS={"state":"waiting","last_checked":None,"imported":0,"error":None}
@@ -50,6 +50,7 @@ def save_rows(rows):
             VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
             played_at=excluded.played_at,opponent=excluded.opponent,
             home_goals=excluded.home_goals,away_goals=excluded.away_goals,raw=excluded.raw""",m)
+        classify_pending(db)
     return len(normalized)
 MATCH_TYPES=("leagueMatch","friendlyMatch","playoffMatch")
 def fetch_fc27():
