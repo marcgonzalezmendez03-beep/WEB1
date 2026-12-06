@@ -18,11 +18,97 @@ def valid_admin_password(password):
     return hmac.compare_digest(derived,_ADMIN_HASH)
 DEFAULT_ROSTER = [['ADRIAN','POR','1'],['GERARD','POR','20'],['ADRIAN','DFC','14'],['ISMAEL','DFC','4'],['PARRITA','DFC','5'],['LITO','DFC','24'],['JONATHAN','CAD','23'],['JACK','CAD','99'],['PENSUKU','CAI','19'],['MANUEL','CAR','18'],['LOREN','MC','29'],['MARC','MC','21'],['ELLIOT','MCO','11'],['BRIAN','EI','10'],['ERIC','DC','12'],['SAUL','ED','33']]
 LEAGUES = {"vpg":"VPG 5ª División", "afj":"AFJ 4ª División", "bronze":"Bronze Zero", "friendly":"Amistosos"}
+
+# Automatic league assignment: verified team names and Madrid local match time.
+from datetime import datetime
+from zoneinfo import ZoneInfo
+import unicodedata
+
+LEAGUE_SLOTS = {"bronze": (22*60+20,), "afj": (22*60+40,), "vpg": (23*60,23*60+20)}
+COMPETITION_DATA = Path(__file__).resolve().parent / "data"
+
+def team_key(value):
+    return "".join(ch for ch in unicodedata.normalize("NFKD", str(value or "").casefold())
+                   if ch.isalnum())
+
+def league_team_index():
+    index = {}
+    for league in LEAGUE_SLOTS:
+        try:
+            snapshot = json.loads((COMPETITION_DATA / (league+".json")).read_text(encoding="utf-8"))
+            if not snapshot.get("verified_at"):
+                continue
+            names = [row.get("team") for row in snapshot.get("standings", []) if isinstance(row, dict)]
+            for row in snapshot.get("matches", []):
+                if isinstance(row, dict):
+                    names.extend((row.get("home"),row.get("away")))
+            for name in names:
+                key = team_key(name)
+                if key and "intocables" not in key and not key.startswith("bye"):
+                    index.setdefault(key,set()).add(league)
+        except (OSError,ValueError,TypeError,AttributeError):
+            continue
+    return index
+
+def madrid_minutes(value):
+    try:
+        if not value:
+            return None
+        raw = str(value).strip()
+        if raw.replace(".","",1).isdigit():
+            stamp = float(raw)
+            dt = datetime.fromtimestamp(stamp/1000 if stamp>1e11 else stamp, ZoneInfo("Europe/Madrid"))
+        else:
+            dt = datetime.fromisoformat(raw.replace("Z","+00:00"))
+            dt = dt.replace(tzinfo=ZoneInfo("Europe/Madrid")) if dt.tzinfo is None else dt.astimezone(ZoneInfo("Europe/Madrid"))
+        return dt.hour*60+dt.minute
+    except (ValueError,TypeError,OverflowError,OSError):
+        return None
+
+def infer_league(opponent, played_at, index):
+    key = team_key(opponent)
+    if not key or key in ("rivalsinidentificar","rivaldesconocido") or "intocables" in key or key.startswith("bye"):
+        return None,None
+    candidates = index.get(key,set())
+    minute = madrid_minutes(played_at)
+    distances = {league:min(abs(minute-slot) for slot in slots) for league,slots in LEAGUE_SLOTS.items()} if minute is not None else {}
+    near = {league for league,distance in distances.items() if distance<=7}
+    if len(candidates)==1:
+        league = next(iter(candidates))
+        # A contradictory official slot is insufficient to override the team list.
+        if near and league not in near:
+            return None,None
+        return league,"name_time" if league in near else "name"
+    if candidates:
+        compatible = candidates & near
+        if len(compatible)==1:
+            return next(iter(compatible)),"name_time"
+        return None,None
+    # Without a verified name, only use a very close scheduled time, marked as inferred.
+    tight = {league for league,distance in distances.items() if distance<=5}
+    if len(tight)==1:
+        return next(iter(tight)),"time_only"
+    return None,None
+
+def classify_pending(c):
+    index = league_team_index()
+    rows = c.execute("SELECT id,opponent,played_at FROM matches WHERE (league IS NULL OR league='') AND COALESCE(league_origin,'')!='manual'").fetchall()
+    count = 0
+    for row in rows:
+        league,origin = infer_league(row["opponent"],row["played_at"],index)
+        if league:
+            count += c.execute("UPDATE matches SET league=?,league_origin=? WHERE id=? AND (league IS NULL OR league='') AND COALESCE(league_origin,'')!='manual'",(league,origin,row["id"])).rowcount
+    return count
+
 def conn():
     Path(DB).parent.mkdir(parents=True,exist_ok=True)
     c=sqlite3.connect(DB)
     c.row_factory=sqlite3.Row
     c.execute("CREATE TABLE IF NOT EXISTS matches (id TEXT PRIMARY KEY, played_at TEXT, opponent TEXT, home_goals INTEGER, away_goals INTEGER, league TEXT, raw TEXT)")
+    if "league_origin" not in {row[1] for row in c.execute("PRAGMA table_info(matches)")}:
+        try: c.execute("ALTER TABLE matches ADD COLUMN league_origin TEXT")
+        except sqlite3.OperationalError:
+            if "league_origin" not in {row[1] for row in c.execute("PRAGMA table_info(matches)")}: raise
     c.execute("CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, salt TEXT NOT NULL, password_hash TEXT NOT NULL)")
     c.execute("CREATE TABLE IF NOT EXISTS roster_state (id INTEGER PRIMARY KEY CHECK(id=1), players TEXT NOT NULL)")
     c.execute("INSERT OR IGNORE INTO roster_state(id,players) VALUES(1,?)",(json.dumps(DEFAULT_ROSTER),))
@@ -44,12 +130,15 @@ def page(content):
 def panel(req:Request):
     if not authorized(req):
         return page('<p>Acceso privado, sin correo electrónico.</p><form method="post" action="/admin/login"><input name="username" placeholder="Usuario" required autocomplete="username"><input name="password" type="password" placeholder="Contraseña" required autocomplete="current-password"><button>Entrar</button></form>')
-    with conn() as c: rows=c.execute("SELECT * FROM matches ORDER BY played_at DESC").fetchall()
-    parts=['<p><a href="/">← Volver a la web</a> · <a href="/admin/logout">Cerrar sesión</a></p><p>Clasifica los partidos obtenidos de la API. Los cambios se guardan al instante.</p><form method="post" action="/admin/refresh"><button>Actualizar partidos de FC 27</button></form><p><a href="/api/matches/import/status">Estado de la importación</a></p>']
+    with conn() as c:
+        classify_pending(c)
+        rows=c.execute("SELECT * FROM matches ORDER BY played_at DESC").fetchall()
+    parts=['<p><a href="/">← Volver a la web</a> · <a href="/admin/logout">Cerrar sesión</a></p><p>Clasificación automática por rival y horario de Madrid. Puedes corregir cualquier liga manualmente; los cambios se respetan.</p><form method="post" action="/admin/refresh"><button>Actualizar partidos de FC 27</button></form><p><a href="/api/matches/import/status">Estado de la importación</a></p>']
     parts.insert(0, '<p><a href="/admin/roster">Gestionar plantilla oficial →</a></p>')
     for r in rows:
+        origin={"name":"Automática: rival","name_time":"Automática: rival y hora","time_only":"Provisional: solo horario","manual":"Manual"}.get(r["league_origin"],"Guardada" if r["league"] else "Pendiente")
         opts='<option value="">Sin clasificar</option>'+''.join('<option value="'+k+'"'+(' selected' if r["league"]==k else '')+'>'+v+'</option>' for k,v in LEAGUES.items())
-        parts.append('<article><b>'+html.escape(r["opponent"] or "Rival desconocido")+'</b> · '+html.escape(r["played_at"] or "")+'<p>'+html.escape(str(r["home_goals"] if r["home_goals"] is not None else "—"))+' - '+html.escape(str(r["away_goals"] if r["away_goals"] is not None else "—"))+'</p><form method="post" action="/admin/assign"><input type="hidden" name="match_id" value="'+html.escape(r["id"],quote=True)+'"><select name="league">'+opts+'</select><button>Guardar liga</button></form></article>')
+        parts.append('<article><b>'+html.escape(r["opponent"] or "Rival desconocido")+'</b> · '+html.escape(origin)+' · '+html.escape(r["played_at"] or "")+'<p>'+html.escape(str(r["home_goals"] if r["home_goals"] is not None else "—"))+' - '+html.escape(str(r["away_goals"] if r["away_goals"] is not None else "—"))+'</p><form method="post" action="/admin/assign"><input type="hidden" name="match_id" value="'+html.escape(r["id"],quote=True)+'"><select name="league">'+opts+'</select><button>Guardar liga</button></form></article>')
     if not rows:parts.append('<article>No hay partidos importados todavía. El conector de FC 27 debe enviar datos a /api/matches/import.</article>')
     return page(''.join(parts))
 @router.post("/admin/login")
@@ -73,7 +162,7 @@ async def assign(req:Request):
     mid=d.get("match_id",[""])[0];league=d.get("league",[""])[0]
     if league and league not in LEAGUES:raise HTTPException(400,"Liga no válida")
     with conn() as c:
-        cur=c.execute("UPDATE matches SET league=? WHERE id=?",(league or None,mid))
+        cur=c.execute("UPDATE matches SET league=?,league_origin=\'manual\' WHERE id=?",(league or None,mid))
         if not cur.rowcount:raise HTTPException(404,"Partido desconocido")
     return RedirectResponse("/admin",status_code=303)
 class MatchIn(BaseModel):
@@ -93,10 +182,13 @@ def import_matches(matches:list[MatchIn],req:Request):
             if not m.id or len(m.id)>200:raise HTTPException(400,"ID inválido")
             c.execute("""INSERT INTO matches(id,played_at,opponent,home_goals,away_goals,raw) VALUES(?,?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET played_at=excluded.played_at,opponent=excluded.opponent,home_goals=excluded.home_goals,away_goals=excluded.away_goals,raw=excluded.raw""",(m.id,m.played_at,m.opponent,m.home_goals,m.away_goals,json.dumps(m.raw or {})))
-    return {"imported":len(matches)}
+        assigned=classify_pending(c)
+    return {"imported":len(matches),"auto_classified":assigned}
 @router.get("/api/matches")
 def public_matches():
-    with conn() as c: rows=c.execute("SELECT id,played_at,opponent,home_goals,away_goals,league FROM matches WHERE league IS NOT NULL ORDER BY played_at DESC").fetchall()
+    with conn() as c:
+        classify_pending(c)
+        rows=c.execute("SELECT id,played_at,opponent,home_goals,away_goals,league,league_origin FROM matches WHERE league IS NOT NULL ORDER BY played_at DESC").fetchall()
     return {"leagues":LEAGUES,"matches":[dict(r) for r in rows]}
 
 @router.post("/admin/refresh")
@@ -178,7 +270,8 @@ def user_logout():
 @router.get("/api/matches/detailed")
 def detailed_matches():
     with conn() as c:
-        rows=c.execute("SELECT id,played_at,opponent,home_goals,away_goals,league,raw FROM matches ORDER BY played_at DESC").fetchall()
+        classify_pending(c)
+        rows=c.execute("SELECT id,played_at,opponent,home_goals,away_goals,league,league_origin,raw FROM matches ORDER BY played_at DESC").fetchall()
     matches=[]
     for r in rows:
         item=dict(r)
