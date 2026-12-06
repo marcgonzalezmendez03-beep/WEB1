@@ -59,45 +59,63 @@ def madrid_minutes(value):
             stamp = float(raw)
             dt = datetime.fromtimestamp(stamp/1000 if stamp>1e11 else stamp, ZoneInfo("Europe/Madrid"))
         else:
-            dt = datetime.fromisoformat(raw.replace("Z","+00:00"))
+            try:
+                dt = datetime.fromisoformat(raw.replace("Z","+00:00"))
+            except ValueError:
+                dt = None
+                for fmt in ("%d/%m/%Y %H:%M:%S","%d/%m/%Y %H:%M","%d/%m/%Y, %H:%M:%S","%d/%m/%Y, %H:%M"):
+                    try:
+                        dt = datetime.strptime(raw,fmt)
+                        break
+                    except ValueError:
+                        pass
+                if dt is None:
+                    return None
+            if len(raw)==10:
+                return None
             dt = dt.replace(tzinfo=ZoneInfo("Europe/Madrid")) if dt.tzinfo is None else dt.astimezone(ZoneInfo("Europe/Madrid"))
         return dt.hour*60+dt.minute
     except (ValueError,TypeError,OverflowError,OSError):
         return None
 
-def infer_league(opponent, played_at, index):
+def infer_league(opponent, played_at, index, raw=None):
+    raw = raw if isinstance(raw,dict) else {}
     key = team_key(opponent)
-    if not key or key in ("rivalsinidentificar","rivaldesconocido") or "intocables" in key or key.startswith("bye"):
-        return None,None
     candidates = index.get(key,set())
+    # Allow harmless punctuation and common FC suffix differences only if unambiguous.
+    if not candidates and key and key not in ("rivalsinidentificar","rivaldesconocido"):
+        variants = {key, key.removesuffix("fc"), key+"fc"}
+        candidates = set().union(*(index.get(v,set()) for v in variants if len(v)>=4))
     minute = madrid_minutes(played_at)
-    distances = {league:min(abs(minute-slot) for slot in slots) for league,slots in LEAGUE_SLOTS.items()} if minute is not None else {}
-    near = {league for league,distance in distances.items() if distance<=7}
+    if minute is None:
+        for field in ("timestamp","played_at","matchDate","date","startTime","kickoff"):
+            minute = madrid_minutes(raw.get(field))
+            if minute is not None:
+                break
+    # Match timestamps may be start or finish. Assign the slot from 4 minutes
+    # before kickoff to 15 minutes after. Intervals do not overlap.
+    slot_league = next((league for league,slots in LEAGUE_SLOTS.items()
+                        if minute is not None and any(-4<=minute-slot<=15 for slot in slots)),None)
+    if slot_league:
+        if slot_league in candidates:
+            return slot_league,"name_time"
+        # Schedule is the primary fallback requested by the club.
+        # Contradictory/unknown names are explicitly provisional.
+        return slot_league,"time_only"
     if len(candidates)==1:
-        league = next(iter(candidates))
-        # A contradictory official slot is insufficient to override the team list.
-        if near and league not in near:
-            return None,None
-        return league,"name_time" if league in near else "name"
-    if candidates:
-        compatible = candidates & near
-        if len(compatible)==1:
-            return next(iter(compatible)),"name_time"
-        return None,None
-    # Without a verified name, only use a very close scheduled time, marked as inferred.
-    tight = {league for league,distance in distances.items() if distance<=5}
-    if len(tight)==1:
-        return next(iter(tight)),"time_only"
+        return next(iter(candidates)),"name"
     return None,None
 
 def classify_pending(c):
     index = league_team_index()
-    rows = c.execute("SELECT id,opponent,played_at FROM matches WHERE (league IS NULL OR league='') AND COALESCE(league_origin,'')!='manual'").fetchall()
+    rows = c.execute("SELECT id,opponent,played_at,league,league_origin,raw FROM matches WHERE ((league IS NULL OR league='') AND COALESCE(league_origin,'')!='manual') OR league_origin IN ('time_only','name','name_time')").fetchall()
     count = 0
     for row in rows:
-        league,origin = infer_league(row["opponent"],row["played_at"],index)
-        if league:
-            count += c.execute("UPDATE matches SET league=?,league_origin=? WHERE id=? AND (league IS NULL OR league='') AND COALESCE(league_origin,'')!='manual'",(league,origin,row["id"])).rowcount
+        try: raw=json.loads(row["raw"] or "{}")
+        except (ValueError,TypeError): raw={}
+        league,origin = infer_league(row["opponent"],row["played_at"],index,raw)
+        if league and (league!=row["league"] or origin!=row["league_origin"]):
+            count += c.execute("UPDATE matches SET league=?,league_origin=? WHERE id=? AND COALESCE(league_origin,'')!='manual'",(league,origin,row["id"])).rowcount
     return count
 
 def conn():
