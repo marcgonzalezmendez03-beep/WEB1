@@ -273,7 +273,7 @@ function MatchCenter(){
  const [matchTab,setMatchTab]=useState<'stats'|'lineup'>('stats');
  const [error,setError]=useState('');
  const [busy,setBusy]=useState(true);
- useEffect(()=>{fetch('/api/matches/detailed').then(r=>{if(!r.ok)throw Error('No disponible');return r.json()}).then(d=>setMatches(Array.isArray(d.matches)?d.matches:[])).catch(()=>setError('No se han podido cargar los partidos.')).finally(()=>setBusy(false))},[]);
+ useEffect(()=>{fetch('/api/stats-archive',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('No disponible');return r.json()}).then(d=>setMatches(Array.isArray(d.matches)?d.matches:[])).catch(()=>setError('No se han podido cargar los partidos.')).finally(()=>setBusy(false))},[]);
  const shown=matches.filter(m=>(filter==='all'||(filter==='unassigned'?!m.league:m.league===filter))&&String(m.opponent||'').toLocaleLowerCase('es').includes(query.trim().toLocaleLowerCase('es')));
  const pages=Math.max(1,Math.ceil(shown.length/15));
  const current=Math.min(historyPage,pages);
