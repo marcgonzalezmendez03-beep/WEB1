@@ -5,7 +5,7 @@ import clubCrest256 from '../escudo-256.png';
 import {portraitUrl,loadPortraits,paintPortrait} from './playerPortraits';
 import {MediaStudio,ClipEditor} from './MediaStudio';
 import {formationNames,formationRows,type Formation} from './formations';
-import { useEffect, useRef, useState } from 'react';
+import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { SeasonReveal } from './SeasonReveal';
@@ -446,7 +446,7 @@ function App(){
  const [comps,setComps]=useState<Competition[]>([afjFinal]);
  const [loading,setLoading]=useState(true);
  const [account,setAccount]=useState<{logged_in:boolean;username:string|null;is_admin:boolean}>({logged_in:false,username:null,is_admin:false});
- useEffect(()=>{fetch('/api/auth/me',{credentials:'same-origin'}).then(r=>r.json()).then(setAccount).catch(()=>{})},[]);
+ useEffect(()=>{fetch('/api/auth/me',{credentials:'same-origin'}).then(r=>r.json()).then(d=>{if(d&&typeof d.logged_in==='boolean')setAccount(d)}).catch(()=>{})},[]);
  useEffect(()=>{fetch('/api/competitions').then(r=>{if(!r.ok)throw new Error('API unavailable');return r.json()}).then(d=>setComps(withAfjFinal(Array.isArray(d.competitions)?d.competitions:[]))).catch(()=>setComps([afjFinal])).finally(()=>setLoading(false))},[]);
  const go=(p:Page)=>{setPage(p);window.scrollTo(0,0)};
  const names:[string,string][]=[['afj','AFJ · 4ª DIVISIÓN'],['vpg','VPG · 5ª DIVISIÓN'],['bronze','VPG · BRONZE ZERO']];
@@ -471,4 +471,9 @@ function App(){
  </main>}
  {page!=='inicio'&&<XNews/>}<footer className="footer"><div className="wrap"><strong>LOS INTOCABLES FC 27</strong><span>AFJ 4ª · VPG 5ª · BRONZE ZERO</span></div></footer></div>
 }
-createRoot(document.getElementById('root')!).render(<App />);
+class SiteBoundary extends Component<{children:ReactNode},{error:string}> {
+ state={error:''};
+ static getDerivedStateFromError(error:unknown){return {error:String(error)}}
+ render(){return this.state.error?<main style={{background:'#101114',color:'#fff',minHeight:'100vh',padding:32,fontFamily:'system-ui'}}><h1>Los Intocables FC 27</h1><p>No se pudo cargar la interfaz.</p><pre style={{whiteSpace:'pre-wrap'}}>{this.state.error}</pre><button onClick={()=>location.reload()}>Volver a cargar</button> <a style={{color:'#ffd56b'}} href="/admin">Panel de control</a></main>:this.props.children}
+}
+createRoot(document.getElementById('root')!).render(<SiteBoundary><App /></SiteBoundary>);
