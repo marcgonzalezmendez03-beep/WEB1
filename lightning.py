@@ -115,7 +115,7 @@ def fixture(t,m,r,i,cup):
     text='<div class="admin-match"><div><strong>'+esc(m["a"] or "Pendiente")+' — '+esc(m["b"] or ("Pase directo" if m["bye"] else "Pendiente"))+'</strong><small>'+esc(m["time"].replace("T"," "))+'</small></div>'
     score=m["score"]
     if score is not None:
-        text+='<b>'+str(score[0])+' : '+str(score[1])+'</b>'
+        text+='<b>'+str(score[0])+' : '+str(score[1])+'</b><small>'+('Verificado por EA' if m.get('source')=='EA' else 'Manual')+'</small>'
         if m["winner"]:text+='<small>Clasifica: '+esc(m["winner"])+'</small>'
     elif m["a"] and m["b"]:
         text+='<form method="post" action="/admin/relampagos/result"><input type="hidden" name="id" value="'+esc(t["id"])+'"><input type="hidden" name="cup" value="'+str(cup)+'"><input type="hidden" name="round" value="'+str(r)+'"><input type="hidden" name="match" value="'+str(i)+'"><input aria-label="Goles local" type="number" name="a" min="0" max="99" required style="width:65px"><input aria-label="Goles visitante" type="number" name="b" min="0" max="99" required style="width:65px">'
@@ -126,7 +126,7 @@ def fixture(t,m,r,i,cup):
 @router.get("/admin/relampagos",response_class=HTMLResponse)
 def admin_tournaments(req:Request):
     guard(req)
-    parts=['<p><a href="/admin">← Panel de control</a></p><h1>Relámpagos</h1><p>Organización y resultados · Clubes Pro</p><article><h2>Nuevo torneo</h2><p>Importa la lista numerada. Se descartan los teléfonos. Cada equipo juega tres jornadas antes de las eliminatorias.</p><form method="post" action="/admin/relampagos/create"><label>Nombre <input name="name" value="Relámpago Los Intocables" maxlength="100" required></label><label>Fecha <input type="date" name="date" required></label><label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label><label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required style="width:80px"></label><label>Formato <select name="format"><option value="1">Champions League</option><option value="2">Champions + Europa League</option><option value="3" selected>Champions + Europa + Conference</option></select></label><textarea name="raw" maxlength="50000" style="width:100%;min-height:180px" placeholder="Pega aquí el mensaje con los equipos…" required></textarea><p id="import-info" style="width:100%;color:#e8c479"></p><button>Importar y generar liguilla</button></form></article>']
+    parts=['<p><a href="/admin">← Panel de control</a></p><h1>Relámpagos</h1><p>Organización y resultados · Clubes Pro</p><article><h2>Nuevo torneo</h2><p>Importa la lista numerada. Se descartan los teléfonos. Cada equipo juega tres jornadas antes de las eliminatorias.</p><form method="post" action="/admin/relampagos/create"><label>Nombre <input name="name" value="Relámpago Los Intocables" maxlength="100" required></label><label>Fecha <input type="date" name="date" required></label><label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label><label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required style="width:80px"></label><label>Margen <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label><label>Formato <select name="format"><option value="1">Champions League</option><option value="2">Champions + Europa League</option><option value="3" selected>Champions + Europa + Conference</option></select></label><textarea name="raw" maxlength="50000" style="width:100%;min-height:180px" placeholder="Pega aquí el mensaje con los equipos…" required></textarea><p id="import-info" style="width:100%;color:#e8c479"></p><button>Importar y generar liguilla</button></form></article>']
     for t in get_all():
         parts.append('<details class="admin-fold"><summary><div><strong>'+esc(t["name"])+'</strong><small>'+esc(t["date"])+' · '+str(len(t["teams"]))+' equipos</small></div></summary><div class="admin-fold-body">')
         if "league" in t:
@@ -182,7 +182,7 @@ async def create_tournament(req:Request):
         league=league_schedule(teams,start,interval)
         sizes=cup_sizes(len(teams),int(f.get("format","3")))
         seed=list(teams);secrets.SystemRandom().shuffle(seed)
-        t=dict(id=secrets.token_hex(8),name=name,date=f["date"],start=f["start"],close=f["close"],teams=teams,league=league,cups=[],sizes=sizes,seed=seed,interval=interval)
+        t=dict(id=secrets.token_hex(8),name=name,date=f["date"],start=f["start"],close=f["close"],teams=teams,league=league,cups=[],sizes=sizes,seed=seed,interval=interval,margin=10 if f.get("margin")=="10" else 7)
     except (ValueError,KeyError) as e:
         return fail(str(e))
     c=database()

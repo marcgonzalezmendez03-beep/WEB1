@@ -11,6 +11,7 @@ from fastapi import FastAPI, Header, HTTPException
 from sync import sync_one, SOURCES, SYNC_STATUS
 from admin_panel import router as admin_router, guard
 from lightning import router as lightning_router
+from captains import router as captain_router, periodic as captain_periodic
 from fc27_importer import periodic_matches, sync_matches, STATUS as MATCH_IMPORT_STATUS
 import asyncio
 import os
@@ -27,16 +28,19 @@ async def periodic_sync():
 async def lifespan(app):
     task = asyncio.create_task(periodic_sync())
     match_task = asyncio.create_task(periodic_matches())
+    captain_task = asyncio.create_task(captain_periodic())
     try:
         yield
     finally:
         task.cancel()
         match_task.cancel()
-        await asyncio.gather(task, match_task, return_exceptions=True)
+        captain_task.cancel()
+        await asyncio.gather(task, match_task, captain_task, return_exceptions=True)
 
 app = FastAPI(title="Los Intocables FC 27", lifespan=lifespan)
 app.include_router(admin_router)
 app.include_router(lightning_router)
+app.include_router(captain_router)
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / 'data'
 COMPETITIONS = [

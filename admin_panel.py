@@ -270,7 +270,7 @@ def panel(req:Request):
         rows=c.execute("SELECT * FROM matches ORDER BY played_at DESC").fetchall()
     pending=sum(not r["league"] for r in rows)
     parts=['<div class="admin-intro"><div><h1>Panel de control</h1><p>Gestiona la actividad y las competiciones del club.</p></div><a class="admin-out" href="/admin/logout">Cerrar sesión ↗</a></div>',
-        '<div class="admin-actions"><a class="admin-tile" href="/admin/relampagos"><span class="tag">COMPETICIONES</span><strong>Relámpagos</strong><p>Importa equipos, sortea cruces y gestiona resultados.</p><span>Gestionar torneos →</span></a><a class="admin-tile" href="/admin/roster"><span class="tag">PRIMER EQUIPO</span><strong>Plantilla</strong><p>Jugadores, dorsales, posiciones y retratos.</p><span>Gestionar plantilla →</span></a><a class="admin-tile" href="#partidos" onclick="document.getElementById(&quot;partidos&quot;).open=true"><span class="tag">FC 27 / RESULTADOS</span><strong>Partidos</strong><p>'+str(len(rows))+' importados · '+str(pending)+' sin clasificar</p><span>Consultar partidos →</span></a></div>',
+        '<div class="admin-actions"><a class="admin-tile" href="/admin/capitanes"><span class="tag">ACCESOS / EA</span><strong>Usuarios y clubes</strong><p>Capitanes, aprobaciones y equipos vinculados.</p><span>Gestionar usuarios →</span></a><a class="admin-tile" href="/admin/relampagos"><span class="tag">COMPETICIONES</span><strong>Relámpagos</strong><p>Importa equipos, sortea cruces y gestiona resultados.</p><span>Gestionar torneos →</span></a><a class="admin-tile" href="/admin/roster"><span class="tag">PRIMER EQUIPO</span><strong>Plantilla</strong><p>Jugadores, dorsales, posiciones y retratos.</p><span>Gestionar plantilla →</span></a><a class="admin-tile" href="#partidos" onclick="document.getElementById(&quot;partidos&quot;).open=true"><span class="tag">FC 27 / RESULTADOS</span><strong>Partidos</strong><p>'+str(len(rows))+' importados · '+str(pending)+' sin clasificar</p><span>Consultar partidos →</span></a></div>',
         '<details class="admin-fold" id="partidos"><summary><div><strong>Partidos importados</strong><small>Consulta y corrige la competición de cada encuentro.</small></div><span class="admin-count">'+str(len(rows))+' partidos</span></summary><div class="admin-fold-body"><p class="admin-note">Clasificación automática por rival y horario de Madrid. Los cambios manuales se respetan.</p><div class="admin-tools"><form method="post" action="/admin/refresh"><button>Actualizar partidos FC 27</button></form><a href="/api/matches/import/status">Estado de importación ↗</a></div><div class="admin-toolbar"><input id="match-search" type="search" placeholder="Buscar rival…" aria-label="Buscar rival"><select id="match-league" aria-label="Filtrar por liga"><option value="all">Todas las ligas</option><option value="">Sin clasificar</option>'+''.join('<option value="'+k+'">'+v+'</option>' for k,v in LEAGUES.items())+'</select></div><small id="match-count"></small>']
     for r in rows:
         origin={"name":"Automática: rival","name_time":"Automática: rival y hora","time_only":"Provisional: solo horario","manual":"Manual","reference":"Referencia de competición"}.get(r["league_origin"],"Guardada" if r["league"] else "Pendiente")
@@ -359,7 +359,7 @@ def auth_page(message=""):
 @router.get("/login")
 def login_page(req:Request):
     user=session_user(req)
-    if user:return RedirectResponse("/admin" if user=="admin" else "/",status_code=303)
+    if user:return RedirectResponse("/admin" if user=="admin" else "/perfil",status_code=303)
     return auth_page()
 @router.post("/login")
 async def user_login(req:Request):
@@ -378,7 +378,7 @@ async def user_login(req:Request):
             user=c.execute("SELECT salt,password_hash FROM users WHERE username=?",(username,)).fetchone()
         if not user or not hmac.compare_digest(hash_password(password,user["salt"]),user["password_hash"]):
             return auth_page("Usuario o contraseña incorrectos")
-        resp=RedirectResponse("/",status_code=303)
+        resp=RedirectResponse("/perfil",status_code=303)
     resp.set_cookie("intocables_user",user_session(username),httponly=True,secure=True,samesite="lax",max_age=28800)
     return resp
 @router.post("/register")
@@ -394,7 +394,7 @@ async def register(req:Request):
     try:
         with conn() as c:c.execute("INSERT INTO users(username,salt,password_hash) VALUES(?,?,?)",(username,salt,hash_password(password,salt)))
     except sqlite3.IntegrityError:return auth_page("Ese usuario ya existe")
-    resp=RedirectResponse("/",status_code=303)
+    resp=RedirectResponse("/perfil",status_code=303)
     resp.set_cookie("intocables_user",user_session(username),httponly=True,secure=True,samesite="lax",max_age=28800)
     return resp
 @router.get("/api/auth/me")
