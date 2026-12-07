@@ -273,7 +273,22 @@ function MatchCenter(){
  const [matchTab,setMatchTab]=useState<'stats'|'lineup'>('stats');
  const [error,setError]=useState('');
  const [busy,setBusy]=useState(true);
- useEffect(()=>{let active=true;const load=()=>{fetch('/api/matches/detailed',{cache:'no-store',signal:AbortSignal.timeout(25000)}).then(r=>{if(!r.ok)throw Error('No disponible');return r.json()}).then(d=>{if(!Array.isArray(d.matches))throw Error('Respuesta inválida');if(active){setMatches(d.matches);setError('');}}).catch(()=>{if(active)setError('No se han podido actualizar los partidos.');}).finally(()=>{if(active)setBusy(false);});};load();const timer=setInterval(load,300000);return()=>{active=false;clearInterval(timer);};},[]);
+ useEffect(()=>{
+ let active=true;let running=false;
+ const sources=[{url:'/api/matches/detailed',raw:false},{url:'/api/stats-archive',raw:false},{url:'https://los-intocables-stats.marcgonzalezmendez01.workers.dev/matches',raw:true}];
+ const load=async()=>{if(running)return;running=true;let successes=0;
+ await Promise.allSettled(sources.map(async ({url,raw})=>{
+ const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),25000);
+ try{const response=await fetch(url,{cache:'no-store',signal:controller.signal});if(!response.ok)throw Error('HTTP '+response.status);const data=await response.json();if(!Array.isArray(data.matches))throw Error('Respuesta inválida');
+ const incoming:MatchRecord[]=raw?data.matches.flatMap((m:any)=>{const own=m?.clubs?.['5360'];if(!own||!m.matchId)return [];const t=Number(m.timestamp);if(!Number.isFinite(t)||Math.abs(t)>8.64e12)return [];const rival=Object.entries(m.clubs).find(([id])=>id!=='5360')?.[1] as any;const a=m.aggregate?.['5360']||{};const num=(v:any)=>v==null||v===''||!Number.isFinite(Number(v))?null:Number(v);const players=Object.entries(m.players?.['5360']||{}).map(([playerId,p]:[string,any])=>({...p,playerId,clubId:'5360',passesCompleted:p.passesmade,passesMade:p.passattempts,tacklesWon:p.tacklesmade,redCards:p.redcards}));return [{id:String(m.matchId),played_at:new Date(t*(t>1e11?1:1000)).toISOString(),opponent:rival?.details?.name||rival?.name||'Rival sin identificar',home_goals:num(own.goals),away_goals:num(own.goalsAgainst??rival?.goals),league:null,details:{...a,passesCompleted:a.passesmade,passesMade:a.passattempts,tacklesWon:a.tacklesmade,redCards:a.redcards,players,ea:m}}];}):data.matches.filter((m:any)=>m&&m.id!=null).map((m:any)=>({...m,id:String(m.id),details:m.details||{}}));
+ successes++;if(active){setMatches(previous=>{const map=new Map(previous.map(m=>[m.id,m]));for(const m of incoming){const old=map.get(m.id);if(!old){map.set(m.id,m);continue;}const merged={...old,...m,details:{...old.details,...Object.fromEntries(Object.entries(m.details).filter(([,v])=>v!==undefined&&v!==null&&(!Array.isArray(v)||v.length>0)))}};if(raw||old.league_origin==='manual'&&m.league_origin!=='manual'){merged.league=old.league;merged.league_origin=old.league_origin;}if(m.home_goals==null)merged.home_goals=old.home_goals;if(m.away_goals==null)merged.away_goals=old.away_goals;map.set(m.id,merged);}
+ const rows=[...map.values()];const day=(m:MatchRecord)=>{if(/^\d{4}-\d{2}-\d{2}$/.test(m.played_at))return m.played_at;const date=new Date(m.played_at);return Number.isNaN(date.getTime())?'':date.toLocaleDateString('sv-SE',{timeZone:'Europe/Madrid'});};const team=(s:string)=>String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');const key=(m:MatchRecord)=>day(m)+'|'+team(m.opponent)+'|'+m.home_goals+'|'+m.away_goals;return rows.filter(m=>{if(!m.details.archive)return true;const equivalent=rows.filter(q=>!q.details.archive&&q.home_goals!=null&&q.away_goals!=null&&key(q)===key(m));if(equivalent.length!==1)return true;const q=equivalent[0];if(!q.league&&q.league_origin!=='manual'&&m.league){q.league=m.league;q.league_origin=m.league_origin;}return false;}).sort((a,b)=>String(b.played_at).localeCompare(String(a.played_at)));});setBusy(false);}
+ }finally{clearTimeout(timeout);}
+ }));
+ if(active){setBusy(false);setError(successes===0?'No se han podido actualizar los partidos.':successes===1?'Solo se ha podido consultar una fuente; el historial puede estar incompleto.':'');}running=false;
+ };
+ void load();const timer=setInterval(()=>void load(),300000);return()=>{active=false;clearInterval(timer);};
+ },[]);
  const shown=matches.filter(m=>(filter==='all'||(filter==='unassigned'?!m.league:m.league===filter))&&String(m.opponent||'').toLocaleLowerCase('es').includes(query.trim().toLocaleLowerCase('es')));
  const pages=1;
  const current=Math.min(historyPage,pages);
