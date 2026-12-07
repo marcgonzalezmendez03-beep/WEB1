@@ -16,7 +16,7 @@ from fc27_importer import periodic_matches, sync_matches, STATUS as MATCH_IMPORT
 import asyncio
 import os
 from contextlib import asynccontextmanager
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 async def periodic_sync():
@@ -204,7 +204,16 @@ def external_history():
 
 DIST = ROOT / 'dist'
 if DIST.exists():
-    app.mount('/assets', StaticFiles(directory=DIST / 'assets'), name='assets')
+    @app.get('/assets/{asset:path}')
+    def frontend_asset(asset: str):
+        folder = (DIST / 'assets').resolve()
+        target = (folder / asset).resolve()
+        headers = {'Cache-Control': 'no-store, max-age=0'}
+        if target.is_relative_to(folder) and target.is_file():
+            return FileResponse(target, headers=headers if asset == 'app.js' else None)
+        if '/' not in asset and asset.startswith('index-') and asset.endswith('.js') and (folder / 'app.js').is_file():
+            return RedirectResponse('/assets/app.js', status_code=307, headers=headers)
+        raise HTTPException(404, 'Asset not found')
 
     @app.get('/{path:path}')
     def frontend(path: str):
