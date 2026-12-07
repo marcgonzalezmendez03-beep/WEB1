@@ -36,6 +36,7 @@ export default {
  async scheduled(event,env,ctx){ctx.waitUntil(sync(env).then(report=>console.log("EA sync",JSON.stringify(report))).catch(e=>console.error("Sync failed",String(e))));},
  async fetch(req,env){
  const path=new URL(req.url).pathname;
+ if(path==="/diagnostics" && req.method==="GET")return Response.json({version:"1.2",importTokenConfigured:typeof env.IMPORT_TOKEN==="string" && env.IMPORT_TOKEN.length>0},{headers:{"Cache-Control":"no-store"}});
  if(path==="/import" && req.method==="POST"){
  if(!env.IMPORT_TOKEN || req.headers.get("Authorization")!=="Bearer "+env.IMPORT_TOKEN)return Response.json({error:"Unauthorized"},{status:401});
  try{
