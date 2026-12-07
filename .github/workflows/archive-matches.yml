@@ -1,0 +1,63 @@
+name: Archivar partidos del club
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '*/10 * * * *'
+  push:
+    branches: [main]
+    paths: ['.github/workflows/archive-matches.yml']
+permissions:
+  contents: write
+concurrency:
+  group: archive-match-history
+  cancel-in-progress: false
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recover and merge public match history
+        env:
+          ARCHIVE_URL: https://los-intocables.onrender.com/api/matches/detailed
+        run: |
+          set -eu
+          git config user.name "Los Intocables Stats"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin match-history >/dev/null 2>&1; then
+            git fetch --depth=1 origin match-history
+            git switch -C match-history FETCH_HEAD
+          else
+            git switch --orphan match-history
+          fi
+          python - <<'PY'
+          import json, os, pathlib, urllib.request, datetime
+          path=pathlib.Path("matches.json")
+          old=json.loads(path.read_text()) if path.exists() else {"matches":[]}
+          with urllib.request.urlopen(urllib.request.Request(os.environ["ARCHIVE_URL"],headers={"Accept":"application/json","Cache-Control":"no-cache"}),timeout=60) as response:
+              fresh=json.load(response)
+          if not isinstance(fresh.get("matches"),list):
+              raise ValueError("Invalid match data")
+          merged={str(m["id"]):m for m in old["matches"] if m.get("id")}
+          for m in fresh["matches"]:
+              if not isinstance(m,dict) or not m.get("id"): continue
+              mid=str(m["id"])
+              prev=merged.get(mid,{})
+              details={**(prev.get("details") or {}),**{k:v for k,v in (m.get("details") or {}).items() if v is not None and v!=[]}}
+              row={**prev,**m,"id":mid,"details":details}
+              if prev.get("league_origin")=="manual" and m.get("league_origin")!="manual":
+                  row["league"]=prev.get("league")
+                  row["league_origin"]="manual"
+              for key in ("home_goals","away_goals"):
+                  if row.get(key) is None and prev.get(key) is not None: row[key]=prev[key]
+              merged[mid]=row
+          rows=sorted(merged.values(),key=lambda m:str(m.get("played_at") or ""),reverse=True)
+          if not rows: raise ValueError("No matches; existing archive left unchanged")
+          payload={"matches":rows,"history_count":len(rows),"archive_count":sum(bool(m.get("details",{}).get("archive")) for m in rows)}
+          print("Render:",len(fresh["matches"]),"Permanent archive:",len(rows))
+          path.write_text(json.dumps(payload,ensure_ascii=False,indent=2)+"\n")
+          PY
+          git add matches.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Archive verified club matches"
+            git push origin HEAD:refs/heads/match-history
+          fi
