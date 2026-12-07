@@ -16,7 +16,7 @@ def valid_admin_password(password):
         return bool(configured) and hmac.compare_digest(password,configured)
     derived=hashlib.pbkdf2_hmac("sha256",password.encode(),bytes.fromhex(_ADMIN_SALT),260000).hex()
     return hmac.compare_digest(derived,_ADMIN_HASH)
-DEFAULT_ROSTER = [['ADRIAN','POR','1'],['GERARD','POR','20'],['ADRIAN','DFC','14'],['ISMAEL','DFC','4'],['PARRITA','DFC','5'],['LITO','DFC','24'],['JONATHAN','CAD','23'],['JACK','CAD','99'],['PENSUKU','CAI','19'],['MANUEL','CAR','18'],['LOREN','MC','29'],['MARC','MC','21'],['ELLIOT','MCO','11'],['BRIAN','EI','10'],['ERIC','DC','12']]
+DEFAULT_ROSTER = [['ADRIAN','POR','1'],['GERARD','POR','20'],['ADRIAN','DFC','14'],['ISMAEL','DFC','4'],['PARRITA','DFC','5'],['LITO','DFC','24'],['JONATHAN','DFC','23'],['JACK','LD','99'],['PENSUKU','LI','19'],['MANUEL','LAT','18'],['LOREN','MC','29'],['MARC','MC','21'],['ELLIOT','MCO','11'],['BRIAN','EI','10'],['ERIC','DC','12']]
 LEAGUES = {"vpg":"VPG 5ª División", "afj":"AFJ 4ª División", "bronze":"Bronze Zero", "friendly":"Amistosos"}
 
 # Automatic league assignment: verified team names and Madrid local match time.
@@ -415,9 +415,19 @@ def detailed_matches():
     merged=merge_match_history(matches)
     return {"leagues":LEAGUES,"matches":merged,"history_count":len(merged),"archive_count":sum(bool(m.get("details",{}).get("archive")) for m in merged)}
 
-POSITIONS = ("POR","DFC","LI","LD","CAI","CAD","CAR","MCD","MC","MCO","MI","MD","EI","ED","SD","DC")
+POSITIONS = ("POR","DFC","LI","LD","LAT","CAI","CAD","CAR","MCD","MC","MCO","MI","MD","EI","ED","SD","DC")
 def roster_read(c):
-    return json.loads(c.execute("SELECT players FROM roster_state WHERE id=1").fetchone()[0])
+    players = json.loads(c.execute("SELECT players FROM roster_state WHERE id=1").fetchone()[0])
+    fixes = {("JONATHAN","23","CAD"):"DFC", ("JACK","99","CAD"):"LD", ("PENSUKU","19","CAI"):"LI", ("MANUEL","18","CAR"):"LAT"}
+    changed = False
+    for p in players:
+        new_pos = fixes.get((str(p[0]).upper(),str(p[2]),p[1]))
+        if new_pos:
+            p[1] = new_pos
+            changed = True
+    if changed:
+        c.execute("UPDATE roster_state SET players=? WHERE id=1",(json.dumps(players),))
+    return players
 
 def roster_photo(p):
     if len(p)>3:
