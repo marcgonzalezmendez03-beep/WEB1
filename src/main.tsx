@@ -224,18 +224,6 @@ function XNews(){
 type MatchRecord={id:string;played_at:string;opponent:string;home_goals:number|null;away_goals:number|null;league:string|null;league_origin?:string|null;details:Record<string,unknown>};
 const leagueLabels:Record<string,string>={all:'Todos',unassigned:'Sin clasificar',vpg:'VPG 5ª',afj:'AFJ 4ª',bronze:'Bronze Zero',friendly:'Amistosos'};
 type StatDef={label:string;keys:string[];percent?:boolean};
-const matchStats:StatDef[]=[
- {label:'Posesión',keys:['possession','possessionPct'],percent:true},
- {label:'Tiros',keys:['shots','shotsTotal','shotAttempts']},
- {label:'Tiros a puerta',keys:['shotsOnTarget','shotsOnGoal']},
- {label:'Pases',keys:['passesMade','passAttempts','passes']},
- {label:'Pases acertados',keys:['passesCompleted','successfulPasses']},
- {label:'Faltas',keys:['fouls','foulsCommitted']},
- {label:'Córners',keys:['corners','cornerKicks']},
- {label:'Fueras de juego',keys:['offsides','offsideCount']},
- {label:'Tarjetas amarillas',keys:['yellowCards']},
- {label:'Tarjetas rojas',keys:['redCards']}
-];
 const playerStats:StatDef[]=[
  {label:'Arquetipo (ID)',keys:['archetypeid','archetypeId']},
  {label:'Goles',keys:['goals','goalsScored']},
@@ -268,7 +256,7 @@ function MatchLineup({players,team}:{players:Record<string,unknown>[];team:strin
  if(!unique.length)return <p className="lineup-unavailable">Sin jugadores verificados para este equipo.</p>;
  const groups=['DEL','MED','DEF','POR'].map(line=>({line,players:unique.filter(p=>pos(p)===line)}));
  const card=(p:Record<string,unknown>,i:number)=>{const rating=Number(p.rating??p.ratingValue??p.matchRating);const valid=Number.isFinite(rating)&&rating>0;const arch=p.archetypeid??p.archetypeId;return <div className="broadcast-player" key={i} tabIndex={0}><div className="broadcast-player-top"><span>{pos(p)||'—'}</span><b style={{color:valid&&rating>=8?'#a9d99d':'#ead09c'}}>{valid?rating.toFixed(1):'—'}</b></div><div className="mc-avatar">◎</div><strong title={name(p)}>{name(p)}</strong><small>{valid?rating.toFixed(2):'—'}</small><div className="broadcast-tooltip">{name(p)} · {arch!=null?'Arquetipo '+String(arch):'Arquetipo no disponible'}</div></div>};
- return <div className="broadcast-lineup"><header><div><small>ALINEACIÓN REGISTRADA</small><h3>{team}</h3></div><span>{unique.length} jugadores{unique.length===11&&groups[3].players.length===1&&groups.every(g=>g.players.length>0)&&groups.reduce((n,g)=>n+g.players.length,0)===11?<b className="mc-formation">{groups.slice(0,3).reverse().map(g=>g.players.length).join('-')}</b>:null}</span></header><div className="broadcast-pitch">{groups.map(g=><div className="broadcast-row" key={g.line}><small>{{DEL:"DELANTEROS",MED:"MEDIOS",DEF:"DEFENSAS",POR:"PORTERO"}[g.line]}</small><div>{g.players.map(card)}</div></div>)}</div>{unique.some(p=>!pos(p))&&<div className="broadcast-unknown"><small>POSICIÓN NO CONFIRMADA</small><div>{unique.filter(p=>!pos(p)).map(card)}</div></div>}<footer>{unique.length<11?'Registro parcial · no representa un once completo':'Jugadores registrados por la API'}</footer></div>;
+ return <div className="broadcast-lineup"><header><div><small>ALINEACIÓN REGISTRADA</small><h3>{team}</h3></div><span>{unique.length} jugadores{unique.length===11&&groups[3].players.length===1&&groups.every(g=>g.players.length>0)&&groups.reduce((n,g)=>n+g.players.length,0)===11?<b className="mc-formation">{groups.slice(0,3).reverse().map(g=>g.players.length).join('-')}</b>:null}</span></header><div className="broadcast-pitch">{groups.map(g=><div className="broadcast-row" key={g.line}><small>{({DEL:"DELANTEROS",MED:"MEDIOS",DEF:"DEFENSAS",POR:"PORTERO"} as Record<string,string>)[g.line]}</small><div>{g.players.map(card)}</div></div>)}</div>{unique.some(p=>!pos(p))&&<div className="broadcast-unknown"><small>POSICIÓN NO CONFIRMADA</small><div>{unique.filter(p=>!pos(p)).map(card)}</div></div>}<footer>{unique.length<11?'Registro parcial · no representa un once completo':'Jugadores registrados por la API'}</footer></div>;
 }
 
 type HistoryGame={id:string;played_at:string;opponent:string;home_goals?:number;away_goals?:number;details?:Record<string,unknown>};
