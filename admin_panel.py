@@ -267,7 +267,7 @@ def panel(req:Request):
         classify_pending(c)
         rows=c.execute("SELECT * FROM matches ORDER BY played_at DESC").fetchall()
     parts=['<p><a href="/">← Volver a la web</a> · <a href="/admin/logout">Cerrar sesión</a></p><p>Clasificación automática por rival y horario de Madrid. Puedes corregir cualquier liga manualmente; los cambios se respetan.</p><form method="post" action="/admin/refresh"><button>Actualizar partidos de FC 27</button></form><p><a href="/api/matches/import/status">Estado de la importación</a></p>']
-    parts.insert(0, '<p><a href="/admin/roster">Gestionar plantilla oficial →</a></p>')
+    parts.insert(0, '<p><a href="/admin/roster">Gestionar plantilla oficial →</a> · <a href="/admin/relampagos">Gestionar relámpagos →</a></p>')
     for r in rows:
         origin={"name":"Automática: rival","name_time":"Automática: rival y hora","time_only":"Provisional: solo horario","manual":"Manual","reference":"Referencia de competición"}.get(r["league_origin"],"Guardada" if r["league"] else "Pendiente")
         opts='<option value="">Sin clasificar</option>'+''.join('<option value="'+k+'"'+(' selected' if r["league"]==k else '')+'>'+v+'</option>' for k,v in LEAGUES.items())
