@@ -1,7 +1,7 @@
 name: Verificar web
 on:
   push:
-    branches: [main]
+    branches: [main, cloudflare-premium]
   pull_request:
 jobs:
   frontend:
@@ -10,9 +10,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
       - run: npm install --no-audit --no-fund
       - run: npm run build
+      - run: npx --yes wrangler@4 pages functions build functions --outfile /tmp/club-edge.js
   backend:
     runs-on: ubuntu-latest
     steps:
