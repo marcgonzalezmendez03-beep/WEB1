@@ -1,14 +1,19 @@
 {
   "manifest_version": 3,
   "name": "Los Intocables Stats Sync",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "permissions": [
-    "storage"
+    "storage",
+    "alarms"
   ],
   "host_permissions": [
-    "https://los-intocables-stats.marcgonzalezmendez01.workers.dev/*"
+    "https://los-intocables-stats.marcgonzalezmendez01.workers.dev/*",
+    "https://proclubs.ea.com/*"
   ],
   "action": {
     "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js"
   }
 }
