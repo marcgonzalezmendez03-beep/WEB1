@@ -23,6 +23,7 @@ jobs:
       - run: python -m compileall -q main.py admin_panel.py fc27_importer.py sync.py
       - run: pip install -r requirements.txt
       - run: python -c "import main; print('FastAPI import OK')"
+      - run: python -m unittest test_lightning
       - name: Verify recovered match history
         run: |
           MATCHES_DB_PATH=/tmp/history-test.sqlite3 python - <<'PY'
