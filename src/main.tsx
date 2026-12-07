@@ -427,7 +427,7 @@ const afjFinal:Competition={"id":"afj","name":"AFJ 4ª División · Grupo A","st
 function withAfjFinal(items:Competition[]):Competition[]{return [...items.filter(c=>c.id!=='afj'),{...items.find(c=>c.id==='afj'),...afjFinal}];}
 function App(){
  const [players,setPlayers]=useState<string[][]>(initialPlayers);
- useEffect(()=>{fetch('/api/roster',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('Plantilla no disponible');return r.json()}).then(d=>{if(Array.isArray(d.players))setPlayers(d.players)}).catch(()=>{});},[]);
+ useEffect(()=>{fetch('/api/roster',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('Plantilla no disponible');return r.json()}).then(d=>{if(Array.isArray(d.players))setPlayers(d.players.map((p:string[])=>String(p[2])==='16'&&['CHOMIN','TXOMIN'].includes(String(p[0]).trim().toUpperCase())?['TXOMIN',...p.slice(1)]:p))}).catch(()=>{});},[]);
  const [page,setPage]=useState<Page>('inicio');
  const [playerIndex,setPlayerIndex]=useState(0);
  const [comps,setComps]=useState<Competition[]>([afjFinal]);
