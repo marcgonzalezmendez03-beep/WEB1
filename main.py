@@ -212,5 +212,5 @@ if DIST.exists():
             raise HTTPException(404, 'API endpoint not found')
         target = (DIST / path).resolve()
         if target.is_relative_to(DIST.resolve()) and target.is_file():
-            return FileResponse(target)
-        return FileResponse(DIST / 'index.html')
+            return FileResponse(target, headers={'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0'} if target.suffix == '.html' else None)
+        return FileResponse(DIST / 'index.html', headers={'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0'})
