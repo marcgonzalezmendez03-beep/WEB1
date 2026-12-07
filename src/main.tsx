@@ -273,11 +273,11 @@ function MatchCenter(){
  const [matchTab,setMatchTab]=useState<'stats'|'lineup'>('stats');
  const [error,setError]=useState('');
  const [busy,setBusy]=useState(true);
- useEffect(()=>{fetch('/api/matches/detailed').then(r=>{if(!r.ok)throw Error('No disponible');return r.json()}).then(d=>setMatches(Array.isArray(d.matches)?d.matches:[])).catch(()=>setError('No se han podido cargar los partidos.')).finally(()=>setBusy(false))},[]);
+ useEffect(()=>{let active=true;const load=()=>{fetch('/api/matches/detailed',{cache:'no-store',signal:AbortSignal.timeout(25000)}).then(r=>{if(!r.ok)throw Error('No disponible');return r.json()}).then(d=>{if(!Array.isArray(d.matches))throw Error('Respuesta inválida');if(active){setMatches(d.matches);setError('');}}).catch(()=>{if(active)setError('No se han podido actualizar los partidos.');}).finally(()=>{if(active)setBusy(false);});};load();const timer=setInterval(load,300000);return()=>{active=false;clearInterval(timer);};},[]);
  const shown=matches.filter(m=>(filter==='all'||(filter==='unassigned'?!m.league:m.league===filter))&&String(m.opponent||'').toLocaleLowerCase('es').includes(query.trim().toLocaleLowerCase('es')));
- const pages=Math.max(1,Math.ceil(shown.length/15));
+ const pages=1;
  const current=Math.min(historyPage,pages);
- const visible=shown.slice((current-1)*15,current*15);
+ const visible=shown;
  const completed=shown.filter(m=>m.home_goals!=null&&m.away_goals!=null);
  const wins=completed.filter(m=>m.home_goals!>m.away_goals!).length;
  const draws=completed.filter(m=>m.home_goals===m.away_goals).length;
