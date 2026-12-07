@@ -145,6 +145,20 @@ def club_history():
     scored = [m for m in rows if isinstance(m.get('home_goals'), int) and isinstance(m.get('away_goals'), int)]
     return {'club_id': 5360, 'coverage': {'matches': len(rows), 'with_players': result['with_players'], 'scored': len(scored)}, 'wins': sum(m['home_goals'] > m['away_goals'] for m in scored), 'draws': sum(m['home_goals'] == m['away_goals'] for m in scored), 'losses': sum(m['home_goals'] < m['away_goals'] for m in scored), 'goals_for': sum(m['home_goals'] for m in scored), 'goals_against': sum(m['away_goals'] for m in scored), 'competitions': dict(Counter(m.get('league') or 'unassigned' for m in rows)), 'matches': rows}
 
+
+@app.get('/api/club/career')
+def club_career():
+    from fc_clubs_api import FC27API
+    api=FC27API(timezone="Europe/Madrid")
+    club_id=int(os.getenv("FC27_CLUB_ID","5360"))
+    result={}
+    for key,method in [('club','get_club_details'),('overall','get_club_overall_stats'),('members','get_member_stats'),('career','get_member_career_stats'),('playoffs','get_playoff_achievements')]:
+        try:
+            result[key]={'status':'ok','data':getattr(api,method)(club_id,output='raw')}
+        except Exception as exc:
+            result[key]={'status':'unavailable','error':type(exc).__name__}
+    return {'club_id':club_id,'checked_at':datetime.now(timezone.utc).isoformat(),'sources':result}
+
 DIST = ROOT / 'dist'
 if DIST.exists():
     app.mount('/assets', StaticFiles(directory=DIST / 'assets'), name='assets')
