@@ -22,7 +22,7 @@ const links: {id:Page;name:string;description:string;number:string}[] = [
  {id:'alineacion',name:'Alineación',description:'Crea tu once y cambia la formación',number:'05'},
  {id:'media',name:'Media Hub',description:'Estudio creativo · vídeo, gráficos y Twitch',number:'06'}
 ];
-const initialPlayers=[['ADRIAN','POR','1'],['GERARD','POR','20'],['ADRIAN','DFC','14'],['ISMAEL','DFC','4'],['PARRITA','DFC','5'],['LITO','DFC','24'],['JONATHAN','DFC','23'],['JACK','LD','99'],['PENSUKU','LI','19'],['MANUEL','LAT','18'],['LOREN','MC','29'],['MARC','MC','21'],['ELLIOT','MCO','11'],['BRIAN','EI','10'],['ERIC','DC','12'],['CHOMIN','MC','16','none'],['EXPO','DC','7','none']];
+const initialPlayers=[['ADRIAN','POR','1'],['GERARD','POR','20'],['ADRIAN','DFC','14'],['ISMAEL','DFC','4'],['PARRITA','DFC','5'],['LITO','DFC','24'],['JONATHAN','DFC','23'],['JACK','LI','99'],['PENSUKU','LD','19'],['MANUEL','LD','18'],['LOREN','MC','29'],['MARC','MC','21'],['ELLIOT','MCO','11'],['BRIAN','EI','10'],['ERIC','DC','12'],['TXOMIN','MC','16','none'],['EXPO','DC','7','none']];
 function Standings({competition}:{competition:Competition}){
  const rows=competition.standings||[];
  if(!rows.length)return <div className="note">Clasificación pendiente de datos verificados. <a href={competition.id==='afj'?'https://www.eafcstats.es/competitions/259':competition.id==='vpg'?'https://virtualprogaming.com/league/quinta-division-c':'https://virtualprogaming.com/league/superliga-zero-spain'} target="_blank" rel="noreferrer">Ver fuente oficial ↗</a></div>;
