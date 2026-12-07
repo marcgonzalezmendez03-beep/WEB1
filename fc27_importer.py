@@ -58,6 +58,7 @@ def fetch_fc27():
     api=FC27API(timezone="Europe/Madrid")
     club_id=int(os.getenv("FC27_CLUB_ID","5360"))
     all_matches=[]
+    sources={}
     for match_type in MATCH_TYPES:
         try:
             matches=normalize_rows(api.get_club_matches(club_id,match_type=match_type,count=10,output="records"))
@@ -75,16 +76,18 @@ def fetch_fc27():
                 match["match_type"]=match_type
                 match["players"]=by_match.get(str(mid),[])
                 all_matches.append(match)
+            sources[match_type]={"state":"ok","received":len(matches)}
         except Exception as exc:
             log.warning("FC27 %s no disponible: %s",match_type,exc)
-            if match_type=="leagueMatch":raise
-    return all_matches
+            sources[match_type]={"state":"error","error":str(exc)[:180]}
+    return all_matches,sources
 async def sync_matches():
     STATUS["last_checked"]=datetime.now(timezone.utc).isoformat()
     try:
-        data=await asyncio.to_thread(fetch_fc27)
+        data,sources=await asyncio.to_thread(fetch_fc27)
         count=await asyncio.to_thread(save_rows,data)
-        STATUS.update(state="ok",imported=count,error=None)
+        failed=sum(v["state"]=="error" for v in sources.values())
+        STATUS.update(state="error" if failed==len(MATCH_TYPES) else "partial" if failed else "ok",imported=count,error="EA source unavailable" if failed else None,sources=sources)
     except Exception as exc:
         log.exception("No se pudo consultar FC27")
         STATUS.update(state="error",error=f"{type(exc).__name__}: {str(exc)[:180]}")
