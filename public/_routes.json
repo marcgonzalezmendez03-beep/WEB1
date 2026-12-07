@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "include": [
+    "/api/*",
+    "/admin",
+    "/admin/*",
+    "/login",
+    "/logout",
+    "/register"
+  ],
+  "exclude": []
+}
