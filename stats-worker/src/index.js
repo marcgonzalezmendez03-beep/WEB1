@@ -51,7 +51,7 @@ export default {
  if(req.method!=="GET")return new Response("Method not allowed",{status:405});
  try{
  if(path==="/status"){const row=await env.DB.prepare("SELECT payload FROM sync_status WHERE id=1").first();return Response.json(row?JSON.parse(row.payload):{status:"pending"},{headers:{"Cache-Control":"no-store"}});}
- if(path==="/matches"){const rows=await env.DB.prepare("SELECT payload FROM ea_matches ORDER BY json_extract(payload,'$.timestamp') DESC LIMIT 100").all();return Response.json({matches:rows.results.map(r=>JSON.parse(r.payload))});}
+ if(path==="/matches"){const rows=await env.DB.prepare("SELECT payload FROM ea_matches ORDER BY json_extract(payload,'$.timestamp') DESC LIMIT 100").all();return Response.json({matches:rows.results.map(r=>JSON.parse(r.payload))},{headers:{"Access-Control-Allow-Origin":"https://losintocablesfc.pages.dev","Cache-Control":"no-store"}});}
  return new Response("Not found",{status:404});
  }catch(e){return Response.json({error:"Archive unavailable"},{status:503});}
  }
