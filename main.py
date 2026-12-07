@@ -129,12 +129,30 @@ def twitch_videos():
     except Exception:
         raise HTTPException(502, 'No se pudo consultar Twitch. Comprueba las credenciales y vuelve a intentarlo.')
 
+
+@app.get('/api/stats-archive')
+def stats_archive():
+    from admin_panel import detailed_matches
+    result = detailed_matches()
+    rows = result['matches']
+    return {**result, 'with_players': sum(bool(m.get('details', {}).get('players')) for m in rows), 'source': 'local database and verified competition archive'}
+
+@app.get('/api/club/history')
+def club_history():
+    from collections import Counter
+    result = stats_archive()
+    rows = result['matches']
+    scored = [m for m in rows if isinstance(m.get('home_goals'), int) and isinstance(m.get('away_goals'), int)]
+    return {'club_id': 5360, 'coverage': {'matches': len(rows), 'with_players': result['with_players'], 'scored': len(scored)}, 'wins': sum(m['home_goals'] > m['away_goals'] for m in scored), 'draws': sum(m['home_goals'] == m['away_goals'] for m in scored), 'losses': sum(m['home_goals'] < m['away_goals'] for m in scored), 'goals_for': sum(m['home_goals'] for m in scored), 'goals_against': sum(m['away_goals'] for m in scored), 'competitions': dict(Counter(m.get('league') or 'unassigned' for m in rows)), 'matches': rows}
+
 DIST = ROOT / 'dist'
 if DIST.exists():
     app.mount('/assets', StaticFiles(directory=DIST / 'assets'), name='assets')
 
     @app.get('/{path:path}')
     def frontend(path: str):
+        if path.startswith('api/'):
+            raise HTTPException(404, 'API endpoint not found')
         target = (DIST / path).resolve()
         if target.is_relative_to(DIST.resolve()) and target.is_file():
             return FileResponse(target)
