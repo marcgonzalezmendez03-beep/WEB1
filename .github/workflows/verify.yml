@@ -35,3 +35,29 @@ jobs:
           assert len(detailed_matches()["matches"]) >= 15
           print("Historical records and league checks OK")
           PY
+
+  production-api:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compare live match sources without changing data
+        run: |
+          python - <<'PY'
+          import json, urllib.request, concurrent.futures
+          urls={
+            "Cloudflare public":"https://losintocablesfc.pages.dev/api/matches/detailed",
+            "Render admin database":"https://los-intocables.onrender.com/api/matches/detailed",
+            "Cloudflare D1":"https://los-intocables-stats.marcgonzalezmendez01.workers.dev/matches"
+          }
+          def check(item):
+            name,url=item
+            try:
+              with urllib.request.urlopen(urllib.request.Request(url,headers={"Cache-Control":"no-cache","Accept":"application/json"}),timeout=45) as response:
+                data=json.load(response)
+                rows=data["matches"]
+                archived=sum(bool((m.get("details") or {}).get("archive")) for m in rows)
+                return f"{name}: HTTP {response.status}, total={len(rows)}, historical={archived}, imported={len(rows)-archived}, source={response.headers.get('X-Match-Source','unknown')}"
+            except Exception as exc:
+              return f"{name}: unavailable ({type(exc).__name__}: {exc})"
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            for result in pool.map(check,urls): print(result)
+          PY
