@@ -1,0 +1,40 @@
+const CLUB="5360";
+const TYPES=["leagueMatch","friendlyMatch","playoffMatch"];
+async function sync(env){
+ await env.DB.prepare("CREATE TABLE IF NOT EXISTS ea_matches (id TEXT PRIMARY KEY, payload TEXT NOT NULL, updated TEXT NOT NULL)").run();
+ const report=[];
+ for(const type of TYPES){
+ try{
+ const u=new URL("https://proclubs.ea.com/api/fc/clubs/matches");
+ for(const [k,v] of Object.entries({platform:"common-gen5",clubIds:CLUB,matchType:type,maxResultCount:"10"}))u.searchParams.set(k,v);
+ const res=await fetch(u,{headers:{Accept:"application/json"}});
+ if(!res.ok)throw Error("EA HTTP "+res.status);
+ const rows=await res.json();
+ if(!Array.isArray(rows))throw Error("Unexpected EA response");
+ let saved=0;
+ for(const m of rows){
+ if(!m.matchId || !m.clubs?.[CLUB])continue;
+ const id=String(m.matchId);
+ const old=await env.DB.prepare("SELECT payload FROM ea_matches WHERE id=?").bind(id).first();
+ if(old){const previous=JSON.parse(old.payload);if(Object.keys(previous.players?.[CLUB]||{}).length>Object.keys(m.players?.[CLUB]||{}).length)continue;}
+ await env.DB.prepare("INSERT INTO ea_matches VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated=excluded.updated").bind(id,JSON.stringify(m),new Date().toISOString()).run();saved++;
+ }
+ report.push({type,saved});
+ }catch(e){report.push({type,error:String(e)});}
+ }
+ await env.DB.prepare("CREATE TABLE IF NOT EXISTS sync_status (id INTEGER PRIMARY KEY, payload TEXT)").run();
+ await env.DB.prepare("INSERT OR REPLACE INTO sync_status VALUES (1,?)").bind(JSON.stringify({at:new Date().toISOString(),report})).run();
+ return report;
+}
+export default {
+ async scheduled(event,env,ctx){ctx.waitUntil(sync(env));},
+ async fetch(req,env){
+ const path=new URL(req.url).pathname;
+ if(req.method!=="GET")return new Response("Method not allowed",{status:405});
+ try{
+ if(path==="/status"){const row=await env.DB.prepare("SELECT payload FROM sync_status WHERE id=1").first();return Response.json(row?JSON.parse(row.payload):{status:"pending"});}
+ if(path==="/matches"){const rows=await env.DB.prepare("SELECT payload FROM ea_matches ORDER BY json_extract(payload,'$.timestamp') DESC LIMIT 100").all();return Response.json({matches:rows.results.map(r=>JSON.parse(r.payload))});}
+ return new Response("Not found",{status:404});
+ }catch(e){return Response.json({error:"Archive unavailable"},{status:503});}
+ }
+};
