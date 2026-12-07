@@ -16,7 +16,7 @@ def valid_admin_password(password):
         return bool(configured) and hmac.compare_digest(password,configured)
     derived=hashlib.pbkdf2_hmac("sha256",password.encode(),bytes.fromhex(_ADMIN_SALT),260000).hex()
     return hmac.compare_digest(derived,_ADMIN_HASH)
-DEFAULT_ROSTER = [['ADRIAN','POR','1'],['GERARD','POR','20'],['ADRIAN','DFC','14'],['ISMAEL','DFC','4'],['PARRITA','DFC','5'],['LITO','DFC','24'],['JONATHAN','DFC','23'],['JACK','LD','99'],['PENSUKU','LI','19'],['MANUEL','LAT','18'],['LOREN','MC','29'],['MARC','MC','21'],['ELLIOT','MCO','11'],['BRIAN','EI','10'],['ERIC','DC','12'],['CHOMIN','MC','16','none'],['EXPO','DC','7','none']]
+DEFAULT_ROSTER = [['ADRIAN','POR','1'],['GERARD','POR','20'],['ADRIAN','DFC','14'],['ISMAEL','DFC','4'],['PARRITA','DFC','5'],['LITO','DFC','24'],['JONATHAN','DFC','23'],['JACK','LI','99'],['PENSUKU','LD','19'],['MANUEL','LD','18'],['LOREN','MC','29'],['MARC','MC','21'],['ELLIOT','MCO','11'],['BRIAN','EI','10'],['ERIC','DC','12'],['TXOMIN','MC','16','none'],['EXPO','DC','7','none']]
 LEAGUES = {"vpg":"VPG 5ª División", "afj":"AFJ 4ª División", "bronze":"Bronze Zero", "friendly":"Amistosos"}
 
 # Automatic league assignment: verified team names and Madrid local match time.
@@ -418,14 +418,18 @@ def detailed_matches():
 POSITIONS = ("POR","DFC","LI","LD","LAT","CAI","CAD","CAR","MCD","MC","MCO","MI","MD","EI","ED","SD","DC")
 def roster_read(c):
     players = json.loads(c.execute("SELECT players FROM roster_state WHERE id=1").fetchone()[0])
-    fixes = {("JONATHAN","23","CAD"):"DFC", ("JACK","99","CAD"):"LD", ("PENSUKU","19","CAI"):"LI", ("MANUEL","18","CAR"):"LAT"}
+    fixes = {("JONATHAN","23","CAD"):"DFC", ("JACK","99","CAD"):"LI", ("JACK","99","LD"):"LI", ("PENSUKU","19","CAI"):"LD", ("PENSUKU","19","LI"):"LD", ("MANUEL","18","CAR"):"LD", ("MANUEL","18","LAT"):"LD"}
     changed = False
     for p in players:
         new_pos = fixes.get((str(p[0]).upper(),str(p[2]),p[1]))
         if new_pos:
             p[1] = new_pos
             changed = True
-    for new_player in (["CHOMIN","MC","16","none"], ["EXPO","DC","7","none"]):
+    for p in players:
+        if str(p[0]).upper()=="CHOMIN" and str(p[2])=="16":
+            p[0]="TXOMIN"
+            changed=True
+    for new_player in (["TXOMIN","MC","16","none"], ["EXPO","DC","7","none"]):
         if not any(str(p[0]).upper()==new_player[0] or str(p[2])==new_player[2] for p in players):
             players.append(new_player)
             changed = True
