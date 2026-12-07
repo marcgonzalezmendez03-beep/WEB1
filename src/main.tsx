@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import clubCrest128 from '../escudo-128.png';
 import clubCrest256 from '../escudo-256.png';
 import {portraitUrl,loadPortraits,paintPortrait} from './playerPortraits';
