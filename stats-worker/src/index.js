@@ -7,8 +7,8 @@ async function sync(env){
  try{
  const u=new URL("https://proclubs.ea.com/api/fc/clubs/matches");
  for(const [k,v] of Object.entries({platform:"common-gen5",clubIds:CLUB,matchType:type,maxResultCount:"10"}))u.searchParams.set(k,v);
- const res=await fetch(u,{headers:{Accept:"application/json"}});
- if(!res.ok)throw Error("EA HTTP "+res.status);
+ const res=await fetch(u,{headers:{Accept:"application/json","Accept-Language":"en-US,en;q=0.9","User-Agent":"LosIntocablesStats/1.0"}});
+ if(!res.ok){ if(res.status===403 || res.status===429){report.push({type,error:"EA HTTP "+res.status,action:"Access refused; verify permitted API access"});break;} throw Error("EA HTTP "+res.status); }
  const rows=await res.json();
  if(!Array.isArray(rows))throw Error("Unexpected EA response");
  let saved=0;
@@ -27,7 +27,7 @@ async function sync(env){
  return report;
 }
 export default {
- async scheduled(event,env,ctx){ctx.waitUntil(sync(env));},
+ async scheduled(event,env,ctx){ctx.waitUntil(sync(env).then(report=>console.log("EA sync",JSON.stringify(report))).catch(e=>console.error("Sync failed",String(e))));},
  async fetch(req,env){
  const path=new URL(req.url).pathname;
  if(req.method!=="GET")return new Response("Method not allowed",{status:405});
