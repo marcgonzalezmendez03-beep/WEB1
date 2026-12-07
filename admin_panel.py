@@ -78,10 +78,73 @@ def madrid_minutes(value):
     except (ValueError,TypeError,OverflowError,OSError):
         return None
 
+
+# Historical results independently recovered from public match records.
+# Keep the EA match ID and statistics when an archive entry matches a live row.
+TEAM_ALIASES = {
+    "lafamiliacf":"lafamilia", "m0d0diabl0fc":"mododiablo",
+    "mododiablofc":"mododiablo", "ebdjmsfsesports":"msfsesports",
+    "genesis esports":"genesises", "genesisesports":"genesises",
+    "zeuselevenfc":"zeuseleven", "losinkapacesfc":"losinkapaces",
+    "goldenlionsfc":"goldenlions", "birmingham":"birminghamcb",
+    "audacescf":"audaces", "audacesfc":"audaces",
+}
+
+def history_team_key(value):
+    key = team_key(value)
+    return TEAM_ALIASES.get(key,key)
+
+def match_day(value):
+    raw = str(value or "").strip()
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z","+00:00"))
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(ZoneInfo("Europe/Madrid"))
+        return dt.date().isoformat()
+    except (ValueError,TypeError):
+        return ""
+
+def history_key(row):
+    return (match_day(row.get("played_at")),history_team_key(row.get("opponent")),
+            row.get("home_goals"),row.get("away_goals"))
+
+def archive_results():
+    try:
+        rows=json.loads((COMPETITION_DATA/"match_history.json").read_text(encoding="utf-8"))
+        return [r for r in rows if isinstance(r,dict) and r.get("id") and match_day(r.get("played_at"))] if isinstance(rows,list) else []
+    except (OSError,ValueError,TypeError):
+        return []
+
+def merge_match_history(matches):
+    # Only deduplicate an archive match against a unique EA match with the
+    # same date, normalized opponent and score; do not merge two EA IDs.
+    archived=archive_results()
+    for entry in archived:
+        key=history_key(entry)
+        equivalent=[m for m in matches if history_key(m)==key]
+        if len(equivalent)==1:
+            live=equivalent[0]
+            if entry.get("league") and entry.get("league_origin")=="reference" and live.get("league_origin") not in ("manual",None) or (
+                entry.get("league") and not live.get("league") and live.get("league_origin")!="manual"):
+                live["league"]=entry["league"]
+                live["league_origin"]=entry["league_origin"]
+            if isinstance(live.get("details"),dict):
+                live["details"]["history_source"]=entry["details"].get("source_url")
+        elif not equivalent:
+            matches.append(entry)
+    return sorted(matches,key=lambda m:(match_day(m.get("played_at")),str(m.get("played_at") or "")),reverse=True)
+
 def infer_league(opponent, played_at, index, raw=None):
     raw = raw if isinstance(raw,dict) else {}
     key = team_key(opponent)
-    candidates = index.get(key,set())
+    candidates = set(index.get(key,set()))
+    alias=history_team_key(opponent)
+    for team, leagues in index.items():
+        if history_team_key(team)==alias:
+            candidates.update(leagues)
+    for archived in archive_results():
+        if archived.get("league_origin")=="reference" and archived.get("league") and history_team_key(archived.get("opponent"))==alias:
+            candidates.add(archived["league"])
     # Allow harmless punctuation and common FC suffix differences only if unambiguous.
     if not candidates and key and key not in ("rivalsinidentificar","rivaldesconocido"):
         variants = {key, key.removesuffix("fc"), key+"fc"}
@@ -94,6 +157,8 @@ def infer_league(opponent, played_at, index, raw=None):
                 break
     # Match timestamps may be start or finish. Assign the slot from 4 minutes
     # before kickoff to 15 minutes after. Intervals do not overlap.
+    if str(raw.get("match_type","")) in ("leagueMatch","playoffMatch"):
+        return None,None
     slot_league = next((league for league,slots in LEAGUE_SLOTS.items()
                         if minute is not None and any(-4<=minute-slot<=15 for slot in slots)),None)
     if slot_league:
@@ -108,12 +173,14 @@ def infer_league(opponent, played_at, index, raw=None):
 
 def classify_pending(c):
     index = league_team_index()
-    rows = c.execute("SELECT id,opponent,played_at,league,league_origin,raw FROM matches WHERE ((league IS NULL OR league='') AND COALESCE(league_origin,'')!='manual') OR league_origin IN ('time_only','name','name_time')").fetchall()
+    evidence={history_key(m):m for m in archive_results() if m.get("league_origin")=="reference"}
+    rows = c.execute("SELECT id,opponent,played_at,home_goals,away_goals,league,league_origin,raw FROM matches WHERE ((league IS NULL OR league='') AND COALESCE(league_origin,'')!='manual') OR league_origin IN ('time_only','name','name_time')").fetchall()
     count = 0
     for row in rows:
         try: raw=json.loads(row["raw"] or "{}")
         except (ValueError,TypeError): raw={}
-        league,origin = infer_league(row["opponent"],row["played_at"],index,raw)
+        known=evidence.get(history_key(dict(row)))
+        league,origin = (known["league"],"reference") if known else infer_league(row["opponent"],row["played_at"],index,raw)
         if league and (league!=row["league"] or origin!=row["league_origin"]):
             count += c.execute("UPDATE matches SET league=?,league_origin=? WHERE id=? AND COALESCE(league_origin,'')!='manual'",(league,origin,row["id"])).rowcount
     return count
@@ -154,7 +221,7 @@ def panel(req:Request):
     parts=['<p><a href="/">← Volver a la web</a> · <a href="/admin/logout">Cerrar sesión</a></p><p>Clasificación automática por rival y horario de Madrid. Puedes corregir cualquier liga manualmente; los cambios se respetan.</p><form method="post" action="/admin/refresh"><button>Actualizar partidos de FC 27</button></form><p><a href="/api/matches/import/status">Estado de la importación</a></p>']
     parts.insert(0, '<p><a href="/admin/roster">Gestionar plantilla oficial →</a></p>')
     for r in rows:
-        origin={"name":"Automática: rival","name_time":"Automática: rival y hora","time_only":"Provisional: solo horario","manual":"Manual"}.get(r["league_origin"],"Guardada" if r["league"] else "Pendiente")
+        origin={"name":"Automática: rival","name_time":"Automática: rival y hora","time_only":"Provisional: solo horario","manual":"Manual","reference":"Referencia de competición"}.get(r["league_origin"],"Guardada" if r["league"] else "Pendiente")
         opts='<option value="">Sin clasificar</option>'+''.join('<option value="'+k+'"'+(' selected' if r["league"]==k else '')+'>'+v+'</option>' for k,v in LEAGUES.items())
         parts.append('<article><b>'+html.escape(r["opponent"] or "Rival desconocido")+'</b> · '+html.escape(origin)+' · '+html.escape(r["played_at"] or "")+'<p>'+html.escape(str(r["home_goals"] if r["home_goals"] is not None else "—"))+' - '+html.escape(str(r["away_goals"] if r["away_goals"] is not None else "—"))+'</p><form method="post" action="/admin/assign"><input type="hidden" name="match_id" value="'+html.escape(r["id"],quote=True)+'"><select name="league">'+opts+'</select><button>Guardar liga</button></form></article>')
     if not rows:parts.append('<article>No hay partidos importados todavía. El conector de FC 27 debe enviar datos a /api/matches/import.</article>')
@@ -207,7 +274,8 @@ def public_matches():
     with conn() as c:
         classify_pending(c)
         rows=c.execute("SELECT id,played_at,opponent,home_goals,away_goals,league,league_origin FROM matches WHERE league IS NOT NULL ORDER BY played_at DESC").fetchall()
-    return {"leagues":LEAGUES,"matches":[dict(r) for r in rows]}
+    merged=merge_match_history([dict(r) for r in rows])
+    return {"leagues":LEAGUES,"matches":[{k:v for k,v in m.items() if k!="details"} for m in merged if m.get("league")]}
 
 @router.post("/admin/refresh")
 async def admin_refresh(req:Request):
@@ -296,7 +364,8 @@ def detailed_matches():
         try:item["details"]=json.loads(item.pop("raw") or "{}")
         except (ValueError,TypeError):item["details"]={}
         matches.append(item)
-    return {"leagues":LEAGUES,"matches":matches}
+    merged=merge_match_history(matches)
+    return {"leagues":LEAGUES,"matches":merged,"history_count":len(merged),"archive_count":sum(bool(m.get("details",{}).get("archive")) for m in merged)}
 
 POSITIONS = ("POR","DFC","LI","LD","CAI","CAD","CAR","MCD","MC","MCO","MI","MD","EI","ED","SD","DC")
 def roster_read(c):
