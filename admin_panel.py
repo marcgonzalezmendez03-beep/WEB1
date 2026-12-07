@@ -16,7 +16,7 @@ def valid_admin_password(password):
         return bool(configured) and hmac.compare_digest(password,configured)
     derived=hashlib.pbkdf2_hmac("sha256",password.encode(),bytes.fromhex(_ADMIN_SALT),260000).hex()
     return hmac.compare_digest(derived,_ADMIN_HASH)
-DEFAULT_ROSTER = [['ADRIAN','POR','1'],['GERARD','POR','20'],['ADRIAN','DFC','14'],['ISMAEL','DFC','4'],['PARRITA','DFC','5'],['LITO','DFC','24'],['JONATHAN','CAD','23'],['JACK','CAD','99'],['PENSUKU','CAI','19'],['MANUEL','CAR','18'],['LOREN','MC','29'],['MARC','MC','21'],['ELLIOT','MCO','11'],['BRIAN','EI','10'],['ERIC','DC','12'],['SAUL','ED','33']]
+DEFAULT_ROSTER = [['ADRIAN','POR','1'],['GERARD','POR','20'],['ADRIAN','DFC','14'],['ISMAEL','DFC','4'],['PARRITA','DFC','5'],['LITO','DFC','24'],['JONATHAN','CAD','23'],['JACK','CAD','99'],['PENSUKU','CAI','19'],['MANUEL','CAR','18'],['LOREN','MC','29'],['MARC','MC','21'],['ELLIOT','MCO','11'],['BRIAN','EI','10'],['ERIC','DC','12']]
 LEAGUES = {"vpg":"VPG 5ª División", "afj":"AFJ 4ª División", "bronze":"Bronze Zero", "friendly":"Amistosos"}
 
 # Automatic league assignment: verified team names and Madrid local match time.
@@ -237,6 +237,14 @@ def conn():
     c.execute("CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, salt TEXT NOT NULL, password_hash TEXT NOT NULL)")
     c.execute("CREATE TABLE IF NOT EXISTS roster_state (id INTEGER PRIMARY KEY CHECK(id=1), players TEXT NOT NULL)")
     c.execute("INSERT OR IGNORE INTO roster_state(id,players) VALUES(1,?)",(json.dumps(DEFAULT_ROSTER),))
+    c.execute("CREATE TABLE IF NOT EXISTS roster_portraits (id TEXT PRIMARY KEY, image BLOB NOT NULL)")
+    c.execute("CREATE TABLE IF NOT EXISTS roster_migrations (name TEXT PRIMARY KEY)")
+    marker=c.execute("INSERT OR IGNORE INTO roster_migrations(name) VALUES('remove_saul_20261207')")
+    if marker.rowcount:
+        roster=json.loads(c.execute("SELECT players FROM roster_state WHERE id=1").fetchone()[0])
+        roster=[p for p in roster if not (len(p)>=3 and str(p[0]).strip().upper() in {"SAUL","SAÚL"} and str(p[2])=="33")]
+        c.execute("UPDATE roster_state SET players=? WHERE id=1",(json.dumps(roster),))
+    c.commit()
     return c
 def signature(value):
     secret=_SESSION_KEY
@@ -410,45 +418,125 @@ def detailed_matches():
 POSITIONS = ("POR","DFC","LI","LD","CAI","CAD","CAR","MCD","MC","MCO","MI","MD","EI","ED","SD","DC")
 def roster_read(c):
     return json.loads(c.execute("SELECT players FROM roster_state WHERE id=1").fetchone()[0])
+
+def roster_photo(p):
+    if len(p)>3:
+        return p[3] if p[3]!="none" else ""
+    keys={"1":"adrian-gk","20":"gerard","14":"adrian","4":"ismael","5":"parrita","24":"lito","23":"jonathan","99":"jack","18":"manuel","29":"loren","21":"marc","11":"elliot","10":"brian","12":"eric","19":"pensuku"}
+    key=keys.get(p[2])
+    if not key or p[0].lower() not in {key, "adrian" if key=="adrian-gk" else key, "pensu" if key=="pensuku" else key}: return ""
+    return "/players/"+key+(".jpg" if key=="pensuku" else ".png")
+
 @router.get("/api/roster")
 def public_roster():
-    with conn() as c: return {"players":roster_read(c)}
+    with conn() as c: return {"players":roster_read(c),"roster_schema":2}
+
+@router.get("/api/roster/portrait/{key}")
+def public_portrait(key:str):
+    from fastapi.responses import Response
+    if len(key)!=32 or any(ch not in "0123456789abcdef" for ch in key): raise HTTPException(404)
+    with conn() as c:
+        row=c.execute("SELECT image FROM roster_portraits WHERE id=?",(key,)).fetchone()
+        if not row: raise HTTPException(404)
+        return Response(row[0],media_type="image/jpeg",headers={"Cache-Control":"public,max-age=86400","X-Content-Type-Options":"nosniff"})
+
+def roster_guard(req):
+    guard(req)
+    origin=req.headers.get("origin")
+    if origin and origin not in {"https://losintocablesfc.pages.dev","https://los-intocables.onrender.com"}:
+        raise HTTPException(403,"Origen no autorizado")
+
+def roster_options(selected=""):
+    return "".join('<option value="'+p+'"'+(" selected" if p==selected else "")+'>'+p+'</option>' for p in POSITIONS)
+
+def roster_fields(name="",pos="",num=""):
+    esc=lambda v:html.escape(str(v),quote=True)
+    return '<label>Nombre<br><input name="name" required maxlength="40" value="'+esc(name)+'" placeholder="Nombre"></label><label>Posición<br><select name="position">'+roster_options(pos)+'</select></label><label>Dorsal<br><input name="number" type="number" min="0" max="99" required value="'+esc(num)+'" placeholder="Dorsal" style="width:80px"></label><label>Foto (JPG, PNG o WebP)<br><input name="photo" type="file" accept="image/jpeg,image/png,image/webp" style="max-width:250px"></label>'
+
 @router.get("/admin/roster",response_class=HTMLResponse)
 def roster_panel(req:Request):
     guard(req)
     with conn() as c: players=roster_read(c)
-    opts="".join("<option>"+p+"</option>" for p in POSITIONS)
-    parts=['<p><a href="/admin">← Panel de control</a> · <a href="/">Web</a></p><h2>Plantilla oficial</h2><p>Los cambios afectan a la plantilla pública, alineaciones y Broadcast Premium.</p><article><h3>Nuevo jugador</h3><form method="post" action="/admin/roster/add"><input name="name" required maxlength="40" placeholder="Nombre"><input name="number" type="number" min="0" max="99" required placeholder="Dorsal"><select name="position">'+opts+'</select><button>Añadir jugador</button></form></article>']
-    for name,pos,num in players:
-        parts.append('<article><b>#'+html.escape(num)+' · '+html.escape(name)+'</b> · '+html.escape(pos)+'<form method="post" action="/admin/roster/remove"><input type="hidden" name="number" value="'+html.escape(num,quote=True)+'"><label><input type="checkbox" required> Confirmar baja</label><button>Quitar jugador</button></form></article>')
+    parts=['<p><a href="/admin">← Panel de control</a> · <a href="/">Web</a></p><h2>Plantilla oficial · '+str(len(players))+' jugadores</h2><p>Añade, modifica o elimina jugadores. Puedes subir una foto desde el móvil o el ordenador. Los cambios se reflejan en la web y los estudios que usan la plantilla.</p><article><h3>Nuevo jugador</h3><form method="post" enctype="multipart/form-data" action="/admin/roster/add">'+roster_fields()+'<button>Añadir jugador</button></form></article>']
+    for p in players:
+        name,pos,num=p[:3]
+        photo=roster_photo(p)
+        esc=lambda v:html.escape(str(v),quote=True)
+        preview='<img src="'+esc(photo)+'" alt="" style="width:76px;height:95px;object-fit:contain;float:right;border-radius:6px">' if photo else ''
+        parts.append('<article>'+preview+'<h3>#'+esc(num)+' · '+esc(name)+'</h3><form method="post" enctype="multipart/form-data" action="/admin/roster/edit"><input type="hidden" name="old_number" value="'+esc(num)+'">'+roster_fields(name,pos,num)+'<label><input type="checkbox" name="clear_photo" value="1"> Quitar foto actual</label><button>Guardar cambios</button></form><hr style="border:0;border-top:1px solid #444;margin:15px 0"><form method="post" action="/admin/roster/remove"><input type="hidden" name="number" value="'+esc(num)+'"><label><input type="checkbox" name="confirm" value="1" required> Confirmar baja</label><button>Eliminar jugador</button></form></article>')
     return page("".join(parts))
-@router.post("/admin/roster/add")
-async def roster_add(req:Request):
-    from urllib.parse import parse_qs
-    guard(req)
-    d=parse_qs((await req.body()).decode())
-    name=d.get("name",[""])[0].strip().upper()
-    pos=d.get("position",[""])[0]
-    try: number=int(d.get("number",[""])[0])
+
+async def roster_parse(req):
+    roster_guard(req)
+    try:
+        if int(req.headers.get("content-length","0"))>6_000_000: raise HTTPException(413,"Foto demasiado grande")
+    except ValueError: raise HTTPException(400,"Petición inválida")
+    return await req.form(max_files=1,max_fields=12)
+
+async def roster_image(form):
+    import io
+    from PIL import Image, ImageOps
+    photo=form.get("photo")
+    if not getattr(photo,"filename",None): return None
+    raw=await photo.read(5_000_001)
+    if len(raw)>5_000_000: raise HTTPException(413,"Foto demasiado grande (máximo 5 MB)")
+    try:
+        with Image.open(io.BytesIO(raw)) as im:
+            if im.format not in {"JPEG","PNG","WEBP"} or im.width*im.height>16_000_000: raise ValueError()
+            im=ImageOps.exif_transpose(im).convert("RGB")
+            im.thumbnail((720,900))
+            out=io.BytesIO()
+            im.save(out,format="JPEG",quality=86,optimize=True)
+            return out.getvalue()
+    except Exception: raise HTTPException(400,"La foto debe ser JPG, PNG o WebP válida")
+
+async def roster_change(req,edit=False):
+    form=await roster_parse(req)
+    name=str(form.get("name","")).strip().upper()
+    pos=str(form.get("position",""))
+    try: number=str(int(str(form.get("number",""))))
     except ValueError: raise HTTPException(400,"Dorsal inválido")
-    if not name or len(name)>40 or pos not in POSITIONS or not 0<=number<=99: raise HTTPException(400,"Datos inválidos")
+    if not name or len(name)>40 or pos not in POSITIONS or not 0<=int(number)<=99: raise HTTPException(400,"Datos inválidos")
+    old=str(form.get("old_number",""))
+    image=await roster_image(form)
     with conn() as c:
         c.commit()
         c.execute("BEGIN IMMEDIATE")
         players=roster_read(c)
-        if any(int(p[2])==number for p in players): raise HTTPException(409,"Dorsal ocupado")
-        players.append([name,pos,str(number)])
+        idx=next((i for i,p in enumerate(players) if p[2]==old),-1) if edit else -1
+        if edit and idx<0: raise HTTPException(404,"Jugador no encontrado")
+        if any(p[2]==number and i!=idx for i,p in enumerate(players)): raise HTTPException(409,"Dorsal ocupado")
+        item=[name,pos,number]
+        if image:
+            key=secrets.token_hex(16)
+            c.execute("INSERT INTO roster_portraits(id,image) VALUES(?,?)",(key,image))
+            item.append("/api/roster/portrait/"+key)
+        elif form.get("clear_photo")=="1": item.append("none")
+        elif edit:
+            previous=roster_photo(players[idx])
+            item.append(previous or "none")
+        if edit: players[idx]=item
+        else: players.append(item)
         c.execute("UPDATE roster_state SET players=? WHERE id=1",(json.dumps(players),))
     return RedirectResponse("/admin/roster",status_code=303)
+
+@router.post("/admin/roster/add")
+async def roster_add(req:Request):
+    return await roster_change(req)
+
+@router.post("/admin/roster/edit")
+async def roster_edit(req:Request):
+    return await roster_change(req,True)
+
 @router.post("/admin/roster/remove")
 async def roster_remove(req:Request):
-    from urllib.parse import parse_qs
-    guard(req)
-    d=parse_qs((await req.body()).decode())
-    number=d.get("number",[""])[0]
+    form=await roster_parse(req)
+    number=str(form.get("number",""))
+    if form.get("confirm")!="1": raise HTTPException(400,"Confirma la baja")
     with conn() as c:
         c.commit()
         c.execute("BEGIN IMMEDIATE")
         players=roster_read(c)
+        if not any(p[2]==number for p in players): raise HTTPException(404,"Jugador no encontrado")
         c.execute("UPDATE roster_state SET players=? WHERE id=1",(json.dumps([p for p in players if p[2]!=number]),))
     return RedirectResponse("/admin/roster",status_code=303)

@@ -7,19 +7,20 @@ import bronze from "../data/bronze.json";
 const ORIGIN = "https://los-intocables.onrender.com";
 const MAX_AGE = 300_000;
 const PUBLIC = new Set(["/api/competitions","/api/competitions/afj","/api/competitions/vpg","/api/competitions/bronze","/api/matches","/api/matches/detailed","/api/roster"]);
-const roster = [['ADRIAN','POR','1'],['GERARD','POR','20'],['ADRIAN','DFC','14'],['ISMAEL','DFC','4'],['PARRITA','DFC','5'],['LITO','DFC','24'],['JONATHAN','CAD','23'],['JACK','CAD','99'],['PENSUKU','CAI','19'],['MANUEL','CAR','18'],['LOREN','MC','29'],['MARC','MC','21'],['ELLIOT','MCO','11'],['BRIAN','EI','10'],['ERIC','DC','12'],['SAUL','ED','33']];
+const roster = [['ADRIAN','POR','1'],['GERARD','POR','20'],['ADRIAN','DFC','14'],['ISMAEL','DFC','4'],['PARRITA','DFC','5'],['LITO','DFC','24'],['JONATHAN','CAD','23'],['JACK','CAD','99'],['PENSUKU','CAI','19'],['MANUEL','CAR','18'],['LOREN','MC','29'],['MARC','MC','21'],['ELLIOT','MCO','11'],['BRIAN','EI','10'],['ERIC','DC','12']];
 const leagues={vpg:"VPG 5ª División",afj:"AFJ 4ª División",bronze:"Bronze Zero",friendly:"Amistosos"};
 const competition=(id,name,source,data)=>({id,name,source,status:data?"ok":"unavailable",standings:data?.standings||[],matches:data?.matches||[],updated_at:data?.verified_at||null,message:"Última copia disponible"});
 const competitions=[competition("afj","AFJ · 4ª División","259",null),competition("vpg","VPG · 5ª División C","294",vpg),competition("bronze","VPG · Bronze Zero","301",bronze)];
 function baseline(path){
  if(path==="/api/competitions")return {competitions};
  if(path.startsWith("/api/competitions/"))return competitions.find(c=>c.id===path.split("/").pop());
- if(path==="/api/roster")return {players:roster};
+ if(path==="/api/roster")return {players:roster,roster_schema:2};
  if(path==="/api/matches/detailed")return {leagues,matches:history,history_count:history.length,archive_count:history.length};
  if(path==="/api/matches")return {leagues,matches:history.filter(m=>m.league).map(({details,...m})=>m)};
  return null;
 }
 function json(value,mode,at){
+ if(Array.isArray(value?.players)&&value.roster_schema!==2)value={...value,players:value.players.filter(p=>!(["SAUL","SAÚL"].includes(String(p[0]).trim().toUpperCase())&&String(p[2])==="33"))};
  return Response.json(value,{headers:{"Cache-Control":"no-store","X-Club-Data":mode,"X-Club-Updated":String(at||""),"X-Content-Type-Options":"nosniff"}});
 }
 function valid(path,value){
@@ -44,9 +45,9 @@ async function save(env,key,cache,cacheKey,payload,at){
 }
 async function getPublic(path,request,env,context){
  const cache=caches.default;
- const cacheKey=new Request(new URL("/__club_cache"+path,request.url).href);
+ const cacheKey=new Request(new URL("/__club_cache"+(path==="/api/roster"?"/v2":"")+path,request.url).href);
  const prior=await saved(env,path,cache,cacheKey);
- if(prior&&valid(path,prior.payload)&&Date.now()-prior.at<MAX_AGE)return json(prior.payload,"cache",prior.at);
+ if(prior&&valid(path,prior.payload)&&Date.now()-prior.at<(path==="/api/roster"?15000:MAX_AGE))return json(prior.payload,"cache",prior.at);
  async function refresh(){
   const response=await fetch(ORIGIN+path,{headers:{Accept:"application/json"},redirect:"error",signal:AbortSignal.timeout(45000)});
   if(!response.ok)throw Error("Origin HTTP "+response.status);
@@ -92,6 +93,14 @@ export async function onRequest(context){
  const {request,env}=context;const path=new URL(request.url).pathname;
  if(path==="/api/edge/status")return json({mode:"hybrid",origin:ORIGIN,persistent_cache:!!env.CLUB_DB},"edge",Date.now());
  if(request.method==="GET"&&PUBLIC.has(path))return getPublic(path,request,env,context);
- if(/^\/(api(?:\/|$)|admin(?:\/|$)|login\/?$|logout\/?$|register\/?$)/.test(path))return proxy(request);
+ if(/^\/(api(?:\/|$)|admin(?:\/|$)|login\/?$|logout\/?$|register\/?$)/.test(path)){
+   const response=await proxy(request);
+   if(request.method==="POST"&&/^\/admin\/roster\/(add|edit|remove)$/.test(path)&&response.status===303){
+     const key=new Request(new URL("/__club_cache/v2/api/roster",request.url).href);
+     try{await caches.default.delete(key)}catch{}
+     try{if(env.CLUB_DB)await env.CLUB_DB.prepare("DELETE FROM public_snapshots WHERE path=?").bind("/api/roster").run()}catch{}
+   }
+   return response;
+ }
  return context.next();
 }
