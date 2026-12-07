@@ -36,6 +36,17 @@ export default {
  async scheduled(event,env,ctx){ctx.waitUntil(sync(env).then(report=>console.log("EA sync",JSON.stringify(report))).catch(e=>console.error("Sync failed",String(e))));},
  async fetch(req,env){
  const path=new URL(req.url).pathname;
+ if(path==="/import" && req.method==="POST"){
+ if(!env.IMPORT_TOKEN || req.headers.get("Authorization")!=="Bearer "+env.IMPORT_TOKEN)return Response.json({error:"Unauthorized"},{status:401});
+ try{
+ const raw=await req.text(); if(raw.length>5000000)return Response.json({error:"Too large"},{status:413});
+ const rows=JSON.parse(raw); if(!Array.isArray(rows)||rows.length>200)return Response.json({error:"Invalid match array"},{status:400});
+ await env.DB.prepare("CREATE TABLE IF NOT EXISTS ea_matches (id TEXT PRIMARY KEY,payload TEXT NOT NULL,updated TEXT NOT NULL)").run();
+ let saved=0,skipped=0;
+ for(const m of rows){if(!m || !/^\d+$/.test(String(m.matchId)) || !m.clubs?.[CLUB]){skipped++;continue;} const id=String(m.matchId); const old=await env.DB.prepare("SELECT payload FROM ea_matches WHERE id=?").bind(id).first(); if(old){skipped++;continue;} await env.DB.prepare("INSERT OR IGNORE INTO ea_matches VALUES (?,?,?)").bind(id,JSON.stringify(m),new Date().toISOString()).run();saved++;}
+ return Response.json({saved,skipped});
+ }catch(e){return Response.json({error:"Import failed"},{status:400});}
+ }
  if(req.method!=="GET")return new Response("Method not allowed",{status:405});
  try{
  if(path==="/status"){const row=await env.DB.prepare("SELECT payload FROM sync_status WHERE id=1").first();return Response.json(row?JSON.parse(row.payload):{status:"pending"},{headers:{"Cache-Control":"no-store"}});}
