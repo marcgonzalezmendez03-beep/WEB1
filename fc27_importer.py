@@ -46,10 +46,19 @@ def save_rows(rows):
     normalized=[m for r in normalize_rows(rows) if (m:=normalize_match(r))]
     with conn() as db:
         for m in normalized:
+            old=db.execute("SELECT raw FROM matches WHERE id=?", (m[0],)).fetchone()
+            if old:
+                try:
+                    previous=json.loads(old["raw"] or "{}")
+                    incoming=json.loads(m[5])
+                    previous.update({k:v for k,v in incoming.items() if v is not None and v != [] and v != {}})
+                    m=(*m[:5],json.dumps(previous,ensure_ascii=False,default=str))
+                except (ValueError,TypeError,AttributeError):
+                    pass
             db.execute("""INSERT INTO matches(id,played_at,opponent,home_goals,away_goals,raw)
             VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
-            played_at=excluded.played_at,opponent=excluded.opponent,
-            home_goals=excluded.home_goals,away_goals=excluded.away_goals,raw=excluded.raw""",m)
+            played_at=COALESCE(NULLIF(excluded.played_at,''),matches.played_at),opponent=CASE WHEN excluded.opponent='Rival sin identificar' THEN matches.opponent ELSE excluded.opponent END,
+            home_goals=COALESCE(excluded.home_goals,matches.home_goals),away_goals=COALESCE(excluded.away_goals,matches.away_goals),raw=excluded.raw""",m)
         classify_pending(db)
     return len(normalized)
 MATCH_TYPES=("leagueMatch","friendlyMatch","playoffMatch")
@@ -57,13 +66,21 @@ def fetch_fc27():
     from fc_clubs_api import FC27API
     api=FC27API(timezone="Europe/Madrid")
     club_id=int(os.getenv("FC27_CLUB_ID","5360"))
+    def query(method, **kwargs):
+        for count in (100, 50, 20, 10):
+            try:
+                rows=normalize_rows(method(club_id,count=count,**kwargs))
+                if rows or count==10:return rows
+            except Exception:
+                if count==10:raise
+        return []
     all_matches=[]
     sources={}
     for match_type in MATCH_TYPES:
         try:
-            matches=normalize_rows(api.get_club_matches(club_id,match_type=match_type,count=10,output="records"))
+            matches=query(api.get_club_matches,match_type=match_type,output="records")
             try:
-                player_rows=normalize_rows(api.get_match_players(club_id,match_type=match_type,count=10,both_teams=True,all_columns=True,include_events=True,output="records"))
+                player_rows=query(api.get_match_players,match_type=match_type,both_teams=True,all_columns=True,include_events=True,output="records")
             except Exception as exc:
                 log.warning("Estadísticas de jugadores no disponibles (%s): %s",match_type,exc)
                 player_rows=[]
