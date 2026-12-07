@@ -20,14 +20,20 @@ def db():
     c.execute("CREATE TABLE IF NOT EXISTS ea_used (match_id TEXT PRIMARY KEY)")
     c.commit()
     return c
+def ea_client():
+    from fc_clubs_api import FC27API
+    return FC27API(platform=os.getenv("EA_PLATFORM","common-gen5"),timeout=15,timezone="Europe/Madrid")
 def ea(path,params):
-    url="https://proclubs.ea.com/api/fc/"+path+"?"+urlencode(dict(params,platform=os.getenv("EA_PLATFORM","common-gen5")))
-    with urlopen(URLRequest(url,headers={"User-Agent":"Mozilla/5.0","Accept":"application/json"}),timeout=10) as res:
-        return json.load(res)
+    return ea_client().get_json(path,params)
 def search(q):
-    raw=ea("allTimeLeaderboard/search",{"clubName":q})
-    if not isinstance(raw,dict): return []
-    return [(str(k),str(v.get("name") or v.get("clubName") or "")) for k,v in raw.items() if str(k).isdigit() and isinstance(v,dict) and (v.get("name") or v.get("clubName"))][:30]
+    api=ea_client()
+    rows=api.search_club_by_name(q.strip(),output="records",max_result_count=50)
+    results={}
+    for row in rows:
+        cid=str(row.get("clubId") or row.get("id") or "")
+        name=row.get("clubName") or row.get("name")
+        if cid.isdigit() and name:results[cid]=str(name)
+    return list(results.items())[:30]
 def user(req):
     u=session_user(req)
     if not u or u=="admin": raise HTTPException(401,"Inicia sesión como capitán")
@@ -59,7 +65,11 @@ def profile(req:Request,q:str=""):
                 for cid,name in results:
                     s+='<form method="post" action="/perfil/vincular">'+hidden(u)+'<input type="hidden" name="id" value="'+esc(cid)+'"><input type="hidden" name="q" value="'+esc(q[:80])+'"><strong>'+esc(name)+' · '+esc(cid)+'</strong><button>Solicitar vinculación</button></form>'
                 if not results:s+='<p>No se encontraron clubes.</p>'
-            except Exception:s+='<p>EA no responde. Vuelve a intentarlo.</p>'
+            except Exception as exc:
+                import logging
+                logging.getLogger(__name__).exception("EA club search failed")
+                status=getattr(exc,"status_code",None)
+                s+='<p>EA no disponible ('+esc("HTTP "+str(status) if status else type(exc).__name__)+'). Vuelve a intentarlo.</p>'
     s+='</article><article><h2>Mis partidos</h2>'
     for t in get_all():
         teams={a["team"] for a in assigned if a["tournament"]==t["id"]}
