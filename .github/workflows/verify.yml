@@ -11,9 +11,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - run: npm ci
+      - run: npm install --no-audit --no-fund
       - run: npm run build
   backend:
     runs-on: ubuntu-latest
@@ -25,3 +23,15 @@ jobs:
       - run: python -m compileall -q main.py admin_panel.py fc27_importer.py sync.py
       - run: pip install -r requirements.txt
       - run: python -c "import main; print('FastAPI import OK')"
+      - name: Verify recovered match history
+        run: |
+          MATCHES_DB_PATH=/tmp/history-test.sqlite3 python - <<'PY'
+          from admin_panel import archive_results, merge_match_history, detailed_matches, infer_league, league_team_index
+          rows = archive_results()
+          assert len(rows) >= 15, len(rows)
+          assert len(merge_match_history([dict(rows[0])])) == len(rows)
+          assert infer_league("M0D0 DIABL0 FC","2026-12-02T23:04:00+01:00",league_team_index())[0] == "vpg"
+          assert infer_league("Unknown rival","2026-12-02T22:43:00+01:00",{})[0] == "afj"
+          assert len(detailed_matches()["matches"]) >= 15
+          print("Historical records and league checks OK")
+          PY
