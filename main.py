@@ -26,12 +26,14 @@ async def periodic_sync():
 async def lifespan(app):
     task = asyncio.create_task(periodic_sync())
     match_task = asyncio.create_task(periodic_matches())
+    career_task = asyncio.create_task(periodic_career())
     try:
         yield
     finally:
         task.cancel()
         match_task.cancel()
-        await asyncio.gather(task, match_task, return_exceptions=True)
+        career_task.cancel()
+        await asyncio.gather(task, match_task, career_task, return_exceptions=True)
 
 app = FastAPI(title="Los Intocables FC 27", lifespan=lifespan)
 app.include_router(admin_router)
@@ -146,18 +148,48 @@ def club_history():
     return {'club_id': 5360, 'coverage': {'matches': len(rows), 'with_players': result['with_players'], 'scored': len(scored)}, 'wins': sum(m['home_goals'] > m['away_goals'] for m in scored), 'draws': sum(m['home_goals'] == m['away_goals'] for m in scored), 'losses': sum(m['home_goals'] < m['away_goals'] for m in scored), 'goals_for': sum(m['home_goals'] for m in scored), 'goals_against': sum(m['away_goals'] for m in scored), 'competitions': dict(Counter(m.get('league') or 'unassigned' for m in rows)), 'matches': rows}
 
 
+def refresh_career():
+    import httpx
+    from admin_panel import conn
+    club_id=int(os.getenv("FC27_CLUB_ID","5360"))
+    endpoints={'club':('clubs/info','clubIds'),'overall':('clubs/overallStats','clubIds'),'members':('members/stats','clubId'),'career':('members/career/stats','clubId'),'playoffs':('club/playoffAchievements','clubId')}
+    result={}
+    with httpx.Client(timeout=12,headers={'Accept':'application/json','User-Agent':'LosIntocablesFC/1.0'}) as client:
+        for key,(endpoint,param) in endpoints.items():
+            try:
+                response=client.get('https://proclubs.ea.com/api/fc/'+endpoint,params={'platform':'common-gen5',param:club_id})
+                response.raise_for_status()
+                data=response.json()
+                if key in ('career','members') and (not isinstance(data,dict) or not isinstance(data.get('members'),list) or not data['members']):
+                    raise ValueError('Missing member records')
+                if not data: raise ValueError('Empty response')
+                checked=datetime.now(timezone.utc).isoformat()
+                with conn() as db:
+                    db.execute('CREATE TABLE IF NOT EXISTS career_snapshots (source TEXT, checked_at TEXT, payload TEXT, PRIMARY KEY(source,checked_at))')
+                    db.execute('INSERT INTO career_snapshots VALUES (?,?,?)',(key,checked,json.dumps(data)))
+                result[key]={'status':'ok','data':data,'checked_at':checked}
+            except Exception as exc:
+                result[key]={'status':'unavailable','error':type(exc).__name__}
+    return result
+
+async def periodic_career():
+    while True:
+        try: await asyncio.to_thread(refresh_career)
+        except Exception:
+            import logging
+            logging.exception('Career refresh failed')
+        await asyncio.sleep(300)
+
 @app.get('/api/club/career')
 def club_career():
-    from fc_clubs_api import FC27API
-    api=FC27API(timezone="Europe/Madrid")
-    club_id=int(os.getenv("FC27_CLUB_ID","5360"))
+    from admin_panel import conn
     result={}
-    for key,method in [('club','get_club_details'),('overall','get_club_overall_stats'),('members','get_member_stats'),('career','get_member_career_stats'),('playoffs','get_playoff_achievements')]:
-        try:
-            result[key]={'status':'ok','data':getattr(api,method)(club_id,output='raw')}
-        except Exception as exc:
-            result[key]={'status':'unavailable','error':type(exc).__name__}
-    return {'club_id':club_id,'checked_at':datetime.now(timezone.utc).isoformat(),'sources':result}
+    with conn() as db:
+        db.execute('CREATE TABLE IF NOT EXISTS career_snapshots (source TEXT, checked_at TEXT, payload TEXT, PRIMARY KEY(source,checked_at))')
+        for key in ('club','overall','members','career','playoffs'):
+            row=db.execute('SELECT checked_at,payload FROM career_snapshots WHERE source=? ORDER BY checked_at DESC LIMIT 1',(key,)).fetchone()
+            result[key]={'status':'cached','checked_at':row[0],'data':json.loads(row[1])} if row else {'status':'waiting'}
+    return {'club_id':int(os.getenv('FC27_CLUB_ID','5360')),'sources':result,'reference':'https://fcclub.gg/es/clubs/5360'}
 
 
 @app.get('/api/club/external-history')
