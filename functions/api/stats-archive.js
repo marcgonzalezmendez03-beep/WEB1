@@ -1,0 +1,10 @@
+export async function onRequestGet({env}) {
+ const urls=[(env.MATCH_API_ORIGIN||"https://los-intocables.onrender.com").replace(/\/$/,"")+"/api/matches/detailed","https://los-intocables-stats.marcgonzalezmendez01.workers.dev/matches"];
+ const results=await Promise.allSettled(urls.map(async u=>{const r=await fetch(u,{signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error("HTTP "+r.status);const d=await r.json();if(!Array.isArray(d.matches))throw Error("Invalid matches");return d.matches;}));
+ const old=results[0].status==="fulfilled"?results[0].value:[], raw=results[1].status==="fulfilled"?results[1].value:[];
+ if(results.every(r=>r.status==="rejected"))return Response.json({error:"Matches unavailable"},{status:502});
+ const num=v=>v==null||v===""?null:Number.isFinite(Number(v))?Number(v):null;
+ const map=new Map(old.map(m=>[String(m.id),m]));
+ for(const m of raw){const own=m.clubs?.["5360"];if(!own)continue;const rival=Object.entries(m.clubs).find(([id])=>id!=="5360");const id=String(m.matchId);const previous=map.get(id)||{};const players=Object.entries(m.players?.["5360"]||{}).map(([playerId,p])=>({...p,playerId,clubId:"5360",passesCompleted:p.passesmade,passesMade:p.passattempts,tacklesWon:p.tacklesmade,redCards:p.redcards}));const a=m.aggregate?.["5360"]||{};map.set(id,{...previous,id,opponent:rival?.[1]?.details?.name||previous.opponent||"Rival",played_at:new Date(Number(m.timestamp)*1000).toISOString(),home_goals:num(own.goals),away_goals:num(own.goalsAgainst),details:{...previous.details,...a,passesCompleted:a.passesmade,passesMade:a.passattempts,tacklesWon:a.tacklesmade,redCards:a.redcards,players,ea:m}});}
+ return Response.json({matches:[...map.values()].sort((a,b)=>String(b.played_at).localeCompare(String(a.played_at))),integration:"d1-v2",partial:results.some(r=>r.status==="rejected")},{headers:{"Cache-Control":"no-store"}});
+}
