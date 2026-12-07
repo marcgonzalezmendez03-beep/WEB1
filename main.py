@@ -26,12 +26,14 @@ async def periodic_sync():
 async def lifespan(app):
     task = asyncio.create_task(periodic_sync())
     match_task = asyncio.create_task(periodic_matches())
+    career_task = asyncio.create_task(periodic_career())
     try:
         yield
     finally:
         task.cancel()
         match_task.cancel()
-        await asyncio.gather(task, match_task, return_exceptions=True)
+        career_task.cancel()
+        await asyncio.gather(task, match_task, career_task, return_exceptions=True)
 
 app = FastAPI(title="Los Intocables FC 27", lifespan=lifespan)
 app.include_router(admin_router)
@@ -129,12 +131,79 @@ def twitch_videos():
     except Exception:
         raise HTTPException(502, 'No se pudo consultar Twitch. Comprueba las credenciales y vuelve a intentarlo.')
 
+
+@app.get('/api/stats-archive')
+def stats_archive():
+    from admin_panel import detailed_matches
+    result = detailed_matches()
+    rows = result['matches']
+    return {**result, 'with_players': sum(bool(m.get('details', {}).get('players')) for m in rows), 'source': 'local database and verified competition archive'}
+
+@app.get('/api/club/history')
+def club_history():
+    from collections import Counter
+    result = stats_archive()
+    rows = result['matches']
+    scored = [m for m in rows if isinstance(m.get('home_goals'), int) and isinstance(m.get('away_goals'), int)]
+    return {'club_id': 5360, 'coverage': {'matches': len(rows), 'with_players': result['with_players'], 'scored': len(scored)}, 'wins': sum(m['home_goals'] > m['away_goals'] for m in scored), 'draws': sum(m['home_goals'] == m['away_goals'] for m in scored), 'losses': sum(m['home_goals'] < m['away_goals'] for m in scored), 'goals_for': sum(m['home_goals'] for m in scored), 'goals_against': sum(m['away_goals'] for m in scored), 'competitions': dict(Counter(m.get('league') or 'unassigned' for m in rows)), 'matches': rows}
+
+
+def refresh_career():
+    import httpx
+    from admin_panel import conn
+    club_id=int(os.getenv("FC27_CLUB_ID","5360"))
+    endpoints={'club':('clubs/info','clubIds'),'overall':('clubs/overallStats','clubIds'),'members':('members/stats','clubId'),'career':('members/career/stats','clubId'),'playoffs':('club/playoffAchievements','clubId')}
+    result={}
+    with httpx.Client(timeout=12,headers={'Accept':'application/json','User-Agent':'LosIntocablesFC/1.0'}) as client:
+        for key,(endpoint,param) in endpoints.items():
+            try:
+                response=client.get('https://proclubs.ea.com/api/fc/'+endpoint,params={'platform':'common-gen5',param:club_id})
+                response.raise_for_status()
+                data=response.json()
+                if key in ('career','members') and (not isinstance(data,dict) or not isinstance(data.get('members'),list) or not data['members']):
+                    raise ValueError('Missing member records')
+                if not data: raise ValueError('Empty response')
+                checked=datetime.now(timezone.utc).isoformat()
+                with conn() as db:
+                    db.execute('CREATE TABLE IF NOT EXISTS career_snapshots (source TEXT, checked_at TEXT, payload TEXT, PRIMARY KEY(source,checked_at))')
+                    db.execute('INSERT INTO career_snapshots VALUES (?,?,?)',(key,checked,json.dumps(data)))
+                result[key]={'status':'ok','data':data,'checked_at':checked}
+            except Exception as exc:
+                result[key]={'status':'unavailable','error':type(exc).__name__}
+    return result
+
+async def periodic_career():
+    while True:
+        try: await asyncio.to_thread(refresh_career)
+        except Exception:
+            import logging
+            logging.exception('Career refresh failed')
+        await asyncio.sleep(300)
+
+@app.get('/api/club/career')
+def club_career():
+    from admin_panel import conn
+    result={}
+    with conn() as db:
+        db.execute('CREATE TABLE IF NOT EXISTS career_snapshots (source TEXT, checked_at TEXT, payload TEXT, PRIMARY KEY(source,checked_at))')
+        for key in ('club','overall','members','career','playoffs'):
+            row=db.execute('SELECT checked_at,payload FROM career_snapshots WHERE source=? ORDER BY checked_at DESC LIMIT 1',(key,)).fetchone()
+            result[key]={'status':'cached','checked_at':row[0],'data':json.loads(row[1])} if row else {'status':'waiting'}
+    return {'club_id':int(os.getenv('FC27_CLUB_ID','5360')),'sources':result,'reference':'https://fcclub.gg/es/clubs/5360'}
+
+
+@app.get('/api/club/external-history')
+def external_history():
+    return {'sources':[{'name':'SpotXI','edition':'FC27','scope':'Archived club-versus-club friendlies','verified_at':'2026-12-07','url':'https://spotxi.app/en/stats/clubs/src-ea-fc27-5360/los-intocables','matches':155,'wins':68,'draws':11,'losses':76,'goals_for':197,'goals_against':210,'players_seen':50,'players':[{'name':name,'matches':count} for name,count in [('ElliotFCB11',152),('Adrian_Diaz_14',148),('Mgmendez2121',147),('pensuku',136),('Kpi_ericrexYT',129),('itsloren29',115),('El-peke_jaky',88),('Brian_Laura',81),('Txom1n',74),('ismaelo0511',70),('SetsunaRulz',57),('Penpig33',55),('manuKING_xX0',48),('adryancito23',29),('lito_col',28),('JParrita90',22),('digitalfces_4',19),('NK-Xpo',18),('AdriiE30BMW',17),('mysxever',14),('EST_Cnavalon5',14),('davidojeda985',11),('ismael29608',9),('XToXiis_LokoX',9),('Jvsalagaray13',8),('alexinstic23',7),('AurelioGOAT8153',6),('Papitosabron_',5),('Kerko87',5),('chelu2004ct',5),('Seliche',4),('pedri_16_uri_6',4),('alexamaro98',4),('ikeeer101',4),('Legendary_JCT',4),('Esca_10_',3),('Cristrex97',3),('alvarodane',3),('peluqui1998',3),('LuisMeyi35',3),('xXVitinho19Xx',2),('Josss2333',2),('Misso1ium',2),('Arkano44',2),('ECLIPSE-Vll',2),('Vito_wp-',2),('brayan200021',1),('Kingdogbia96',1)]]}]}
+
 DIST = ROOT / 'dist'
 if DIST.exists():
     app.mount('/assets', StaticFiles(directory=DIST / 'assets'), name='assets')
 
     @app.get('/{path:path}')
     def frontend(path: str):
+        if path.startswith('api/'):
+            raise HTTPException(404, 'API endpoint not found')
         target = (DIST / path).resolve()
         if target.is_relative_to(DIST.resolve()) and target.is_file():
             return FileResponse(target)
