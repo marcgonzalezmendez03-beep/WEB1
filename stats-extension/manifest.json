@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Los Intocables Stats Sync",
+  "version": "1.0.0",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://los-intocables-stats.marcgonzalezmendez01.workers.dev/*"
+  ],
+  "action": {
+    "default_popup": "popup.html"
+  }
+}
