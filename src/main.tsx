@@ -1,4 +1,4 @@
-import { PremiumHome } from './PremiumHome';
+import { PremiumHome, SquadGrid } from './PremiumHome';
 import {portraitUrl,loadPortraits,paintPortrait} from './playerPortraits';
 import {MediaStudio,ClipEditor} from './MediaStudio';
 import {formationNames,formationRows,type Formation} from './formations';
@@ -390,9 +390,9 @@ function App(){
  const go=(p:Page)=>{setPage(p);window.scrollTo(0,0)};
  const names:[string,string][]=[['afj','AFJ · 4ª DIVISIÓN'],['vpg','VPG · 5ª DIVISIÓN'],['bronze','VPG · BRONZE ZERO']];
  return <div className="app premium"><style>{style}</style><style>{eliteStyle}</style><style>{clubDesign}</style><header className="header"><div className="wrap head"><a href="#" className="logo" onClick={e=>{e.preventDefault();go('inicio')}}><span className="shield">LI</span> LOS INTOCABLES <em>FC 27</em></a><div className="account-actions">{account.logged_in?<><span className="account-name">👤 {account.username}</span>{account.is_admin&&<a className="account-btn" href="/admin">Panel de control</a>}<a className="account-btn account-muted" href="/logout">Salir</a></>:<a className="account-btn" href="/login">Iniciar sesión</a>}</div><nav className="menu" aria-label="Navegación principal"><button className={page==='inicio'?'selected':''} onClick={()=>go('inicio')}>Inicio</button>{links.map(x=><button key={x.id} className={page===x.id?'selected':''} onClick={()=>go(x.id)}>{x.name}</button>)}</nav></div></header>
- {page==='inicio'?<PremiumHome navigate={go} competitions={comps} playerCount={players.length} rosterSaved={rosterMode==='archive'||rosterMode==='stale'}/>: 
+ {page==='inicio'?<PremiumHome navigate={go} competitions={comps} players={players} playerCount={players.length} rosterSaved={rosterMode==='archive'||rosterMode==='stale'}/>: 
  <main key={page} className="wrap section"><button className="back" onClick={()=>go('inicio')}>← Volver al inicio</button><div className="eyebrow" style={{marginTop:35}}>Los Intocables · FC 27</div><h1 className="title">{titles[page]}</h1>
- {page==='plantilla'?<>{(rosterMode==='archive'||rosterMode==='stale')&&<p className="premium-data-note">Mostrando la plantilla guardada; puede no incluir las últimas altas y bajas.</p>}<div className="players">{players.map(([name,pos,num],i)=><div className="player" key={i}><div className="player-art"><span className="num">{num}</span>{portraitUrl([name,pos,num])&&<img src={portraitUrl([name,pos,num])} alt={name} loading="lazy" onError={e=>{e.currentTarget.hidden=true}}/>}</div><div className="player-info"><strong>{name}</strong><small>{pos} · #{num}</small></div></div>)}</div></>:
+ {page==='plantilla'?<>{(rosterMode==='archive'||rosterMode==='stale')&&<p className="premium-data-note">Mostrando la plantilla guardada; puede no incluir las últimas altas y bajas.</p>}<SquadGrid players={players}/></>:
  page==='media'?<MediaHub players={players} competitions={comps}/>:page==='season'?<SeasonReveal players={players}/>:page==='broadcast'?<BroadcastStudio players={players} competitions={comps}/>:
  page==='videos'?<><VideosClips/><ClipEditor/></>:
  page==='alineacion'?<Lineup players={players}/>:

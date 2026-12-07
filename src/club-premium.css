@@ -79,3 +79,39 @@
 @media(max-width:1000px){.app.premium .wrap{width:calc(100% - 40px)!important}.premium-hero{min-height:390px}.premium-copy{padding:30px}.premium-copy h1{font-size:clamp(54px,9vw,100px)}.premium-result,.premium-leagues>button{padding:14px}.premium-score strong{font-size:30px}}
 @media(max-width:650px){.app.premium .wrap{width:calc(100% - 24px)!important}.app.premium .header .logo{font-size:18px!important}.app.premium .header .menu button{padding:12px 9px!important;font-size:11px!important}.premium-kicker{font-size:9px;letter-spacing:.06em}.premium-hero{display:flex;flex-direction:column;min-height:0}.premium-copy{padding:24px 19px 0}.premium-copy h1{font-size:clamp(50px,13vw,78px);margin:18px 0 14px}.premium-copy p{font-size:13px}.premium-actions{margin:18px 0 16px;gap:7px}.premium-actions button{font-size:11px;padding:10px 12px}.premium-index{font-size:10px}.premium-feature{height:230px;margin-top:4px}.premium-watermark{font-size:215px;right:13%}.premium-portrait{inset:0 8% 42px}.premium-feature-info{padding:10px 16px}.premium-feature-info strong{font-size:28px}.premium-arrows button{width:36px;height:36px}.premium-block{margin-top:29px}.premium-heading h2{font-size:32px}.premium-heading>button{font-size:10px;gap:4px}.premium-results,.premium-leagues,.premium-areas{grid-template-columns:1fr;gap:8px}.premium-score{padding:15px 0}.premium-areas>button{padding:14px}.premium-areas h3{font-size:22px}.premium-home{padding-bottom:44px}}
 @media(prefers-reduced-motion:reduce){.premium-home *{animation:none!important;transition:none!important}}
+
+/* Premium roster: independent grid tracks and bounded typography. */
+.app.premium .premium-home{max-width:1360px!important;width:calc(100% - 48px)!important;padding-left:0!important;padding-right:0!important;box-sizing:border-box}
+.premium-hero{grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);min-height:0;align-items:stretch}
+.premium-copy{container-type:inline-size;padding:clamp(24px,3.8vw,52px);min-width:0;overflow:hidden}
+.premium-copy h1{font-size:clamp(44px,7vw,100px);font-size:clamp(36px,17.1cqi,108px);line-height:.88;letter-spacing:-.025em;max-width:100%;margin:24px 0 18px}
+.premium-feature{display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:380px;padding:14px 14px 0;align-items:stretch}
+.premium-watermark{top:12%;right:5%;font-size:clamp(140px,22vw,340px)}
+.premium-portrait{position:relative;inset:auto;min-width:0;min-height:0;height:clamp(270px,30vw,420px);overflow:hidden;isolation:isolate;border-radius:4px 4px 0 0;background:radial-gradient(ellipse at 50% 70%,#793d46aa,transparent 72%)}
+.premium-portrait img,.premium-squad-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:center bottom;display:block;z-index:1;filter:none}
+.premium-portrait-placeholder{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:8px;color:#c1aab2;z-index:0;font:700 9px Manrope,system-ui,sans-serif;letter-spacing:.11em}
+.premium-feature:after{display:none}
+.premium-feature-info{padding:14px 4px;min-width:0;align-items:center;gap:8px}
+.premium-feature-name{min-width:0;overflow-wrap:anywhere}
+.premium-feature-info strong{font-size:clamp(25px,3vw,40px);line-height:1}
+.premium-player-controls{display:flex;align-items:center;gap:10px;flex-shrink:0}
+.premium-player-count{font:800 11px Manrope,system-ui,sans-serif;color:#f4c968;white-space:nowrap}
+.premium-arrows button:disabled{opacity:.35;cursor:default}
+.premium-squad-filters{display:flex;gap:7px;flex-wrap:wrap;margin:0 0 24px}
+.premium-squad-filters button{border:1px solid #ffffff20;background:#191b22;color:#d4d4dc;border-radius:4px;padding:10px 12px;font:700 11px Manrope,system-ui,sans-serif}
+.premium-squad-filters button.active{background:#f4c968;color:#19171b;border-color:#f4c968}
+.premium-squad-group{margin:0 0 25px}
+.premium-squad-group h3{display:flex;align-items:center;gap:10px;font:800 27px/1 'Barlow Condensed',Impact,sans-serif;text-transform:uppercase;margin:0 0 12px}
+.premium-squad-group h3 span{font:700 12px Manrope,system-ui,sans-serif;color:#f4c968}
+.premium-squad-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.premium-squad-card{min-width:0;overflow:hidden;border:1px solid #ffffff1a;border-radius:6px;background:#191b22;transition:transform .2s,border-color .2s}
+.premium-squad-art{height:auto;aspect-ratio:4/4.5;position:relative;overflow:hidden;background:radial-gradient(ellipse at 50% 75%,#70303d,#202129 75%);isolation:isolate}
+.premium-squad-number{position:absolute;top:7px;left:12px;font:900 clamp(42px,5vw,82px)/1 'Barlow Condensed',Impact,sans-serif;color:#f4c96844;z-index:0}
+.premium-squad-info{padding:13px;border-top:1px solid #ffffff10}
+.premium-squad-info small{display:block;color:#f4c968;font:800 10px Manrope,system-ui,sans-serif;letter-spacing:.09em}
+.premium-squad-info strong{display:block;margin-top:5px;color:white;font:800 clamp(21px,2.4vw,32px)/1 'Barlow Condensed',Impact,sans-serif;overflow-wrap:anywhere}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){.premium-squad-card:hover{transform:translateY(-3px);border-color:#f4c96888}.premium-squad-art img{transition:transform .25s}.premium-squad-card:hover img{transform:scale(1.035)}}
+@media(max-width:900px){.premium-squad-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.premium-feature{min-height:310px}.premium-copy{padding:24px}.premium-feature-info{flex-wrap:wrap}.premium-player-controls{margin-left:auto}}
+@media(max-width:650px){.app.premium .premium-home{width:calc(100% - 24px)!important}.premium-hero{display:grid;grid-template-columns:minmax(0,1fr)}.premium-copy{padding:24px 19px 12px}.premium-copy h1{font-size:clamp(36px,17.1cqi,90px);margin:18px 0 12px}.premium-feature{margin-top:0;height:auto;min-height:0;padding:0 12px}.premium-portrait{height:clamp(230px,70vw,340px)}.premium-feature-info{padding:12px 4px;flex-wrap:nowrap}.premium-player-controls{gap:6px}.premium-squad-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.premium-squad-info{padding:10px}.premium-squad-info strong{font-size:23px}.premium-squad-group h3{font-size:24px}.premium-squad-filters{gap:5px}.premium-squad-filters button{padding:8px;font-size:10px}}
+@media(max-width:350px){.premium-feature-info{flex-wrap:wrap}.premium-player-controls{margin-left:0}.premium-squad-info strong{font-size:19px}}
+@media(prefers-reduced-motion:reduce){.premium-squad *{transition:none!important}}
