@@ -9,7 +9,7 @@ const labels:Record<string,string>={vpg:'VPG Quinta C',afj:'AFJ Cuarta A',bronze
 const areas=[{id:'partidos',title:'Match centre',desc:'Resultados, análisis y estadísticas.',icon:CalendarDays},{id:'plantilla',title:'Primer equipo',desc:'Conoce a los jugadores del club.',icon:UsersRound},{id:'clasificaciones',title:'Clasificaciones',desc:'Consulta nuestra posición en cada liga.',icon:ChartNoAxesColumn},{id:'competiciones',title:'Competiciones',desc:'Todas nuestras ligas oficiales.',icon:Trophy},{id:'alineacion',title:'Tu once',desc:'Diseña y comparte tu alineación.',icon:LayoutGrid},{id:'media',title:'Media Hub',desc:'Vídeos, directos y estudio creativo.',icon:Clapperboard}] as const;
 const featured=[{name:'MARC',number:'21',image:'/players/marc.png'},{name:'BRIAN',number:'10',image:'/players/brian.png'},{name:'ERIC',number:'12',image:'/players/eric.png'}];
 function dateLabel(value:string){if(/^\d{4}-\d{2}-\d{2}$/.test(value))return value.split('-').reverse().join('/');const d=new Date(value);return Number.isNaN(d.getTime())?'Fecha no disponible':d.toLocaleDateString('es-ES',{timeZone:'Europe/Madrid',day:'numeric',month:'short'});}
-export function PremiumHome({navigate,competitions,playerCount}:{navigate:(page:Destination)=>void;competitions:League[];playerCount:number}){
+export function PremiumHome({navigate,competitions,playerCount,rosterSaved}:{navigate:(page:Destination)=>void;competitions:League[];playerCount:number;rosterSaved:boolean}){
  const [active,setActive]=useState(0);
  const [results,setResults]=useState<Result[]>([]);
  const [dataMode,setDataMode]=useState('');
@@ -28,7 +28,7 @@ export function PremiumHome({navigate,competitions,playerCount}:{navigate:(page:
     <h1>LOS<br/>INTOCABLES<span>.</span></h1>
     <p>Un escudo. Un equipo. Una forma de competir.</p>
     <div className="premium-actions"><button onClick={()=>navigate('partidos')}>Centro de partidos <ArrowRight size={18}/></button><button onClick={()=>navigate('plantilla')}>Primer equipo <ArrowUpRight size={17}/></button></div>
-    <div className="premium-index"><strong>03</strong> competiciones <i/> <strong>{playerCount}</strong> jugadores en plantilla</div>
+    <div className="premium-index"><strong>03</strong> competiciones <i/> <strong>{playerCount}</strong> jugadores {rosterSaved?'en copia guardada':'en plantilla'}</div>
    </div>
    <div className="premium-feature"><span className="premium-watermark" aria-hidden="true">{player.number}</span><div key={player.image} className="premium-portrait"><img src={player.image} alt={player.name} onError={e=>{e.currentTarget.hidden=true}}/></div><div className="premium-feature-info"><div><small>PRIMER EQUIPO · #{player.number}</small><strong>{player.name}</strong></div><div className="premium-arrows"><button aria-label="Jugador anterior" onClick={()=>setActive(n=>(n+featured.length-1)%featured.length)}><ChevronLeft size={20}/></button><button aria-label="Jugador siguiente" onClick={()=>setActive(n=>(n+1)%featured.length)}><ChevronRight size={20}/></button></div></div></div>
   </section>
