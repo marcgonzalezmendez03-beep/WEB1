@@ -49,7 +49,7 @@ def profile(req:Request,q:str=""):
     with closing(db()) as c:
         link=c.execute("SELECT * FROM captain_links WHERE username=?",(u,)).fetchone()
         assigned=c.execute("SELECT * FROM tournament_links WHERE club_id=?",(link["club_id"],)).fetchall() if link and link["approved"] else []
-    s='<h1>Mi centro de competición</h1><p>Capitán · '+esc(u)+' · <a href="/logout">Cerrar sesión</a></p><article><h2>Vincular equipo de EA SPORTS</h2>'
+    s='<h1>Mi centro de competición</h1><p>Usuario · '+esc(u)+' · <a href="/logout">Cerrar sesión</a></p><article><h2>Vincular equipo de EA SPORTS</h2>'
     if link:s+='<p>'+esc(link["club_name"])+' · ID '+esc(link["club_id"])+' · '+("Aprobado" if link["approved"] else "Pendiente de aprobación")+'</p>'
     if not link or not link["approved"]:
         s+='<form method="get" action="/perfil"><input name="q" placeholder="Nombre del club de EA" maxlength="80" required value="'+esc(q)+'"><button>Buscar club</button></form>'
@@ -57,7 +57,7 @@ def profile(req:Request,q:str=""):
             try:
                 results=search(q[:80])
                 for cid,name in results:
-                    s+='<form method="post" action="/perfil/vincular">'+hidden(u)+'<input type="hidden" name="id" value="'+esc(cid)+'"><input type="hidden" name="q" value="'+esc(q[:80])+'"><strong>'+esc(name)+' · '+esc(cid)+'</strong><button>Solicitar vinculación</button></form>'
+                    s+='<form method="post" action="/perfil/vincular">'+hidden(u)+'<input type="hidden" name="id" value="'+esc(cid)+'"><input type="hidden" name="q" value="'+esc(q[:80])+'"><strong>'+esc(name)+' · '+esc(cid)+'</strong><button>Solicitar ser capitán</button></form>'
                 if not results:s+='<p>No se encontraron clubes.</p>'
             except Exception:s+='<p>EA no responde. Vuelve a intentarlo.</p>'
     s+='</article><article><h2>Mis partidos</h2>'
@@ -83,13 +83,18 @@ async def link(req:Request):
 def admin(req:Request):
     guard(req)
     with closing(db()) as c:
-        rows=c.execute("SELECT users.username,club_id,club_name,approved FROM users LEFT JOIN captain_links USING(username) ORDER BY users.username").fetchall()
+        rows=c.execute("SELECT users.username,club_id,club_name,approved FROM users JOIN captain_links USING(username) ORDER BY users.username").fetchall()
         links=c.execute("SELECT * FROM tournament_links").fetchall()
-    s='<p><a href="/admin">← Control Center</a></p><h1>Usuarios y verificaciones</h1><div class="admin-actions"><article><h2>'+str(len(rows))+'</h2>Usuarios</article><article><h2>'+str(sum(x["approved"]==1 for x in rows))+'</h2>Clubes aprobados</article></div><article><h2>Crear cuenta</h2><form method="post" action="/admin/capitanes/account">'+hidden("admin")+'<input name="username" required placeholder="Usuario"><input name="password" type="password" minlength="12" required placeholder="Contraseña"><button>Crear</button></form></article>'
-    for x in rows:
-        s+='<details class="admin-fold"><summary><strong>'+esc(x["username"])+'</strong><small>'+esc(x["club_name"] or "Sin club")+' · '+("Aprobado" if x["approved"] else "Pendiente")+'</small></summary><div class="admin-fold-body">'
-        if x["club_id"]:
-            s+='<form method="post" action="/admin/capitanes/approval">'+hidden("admin")+'<input type="hidden" name="username" value="'+esc(x["username"])+'"><button name="approved" value="'+("0" if x["approved"] else "1")+'">'+("Revocar" if x["approved"] else "Aprobar club")+'</button></form>'
+    s='<p><a href="/admin">← Control Center</a></p><h1>Solicitudes de club</h1><div class="admin-actions"><article><h2>'+str(sum(x["approved"]==0 for x in rows))+'</h2>Solicitudes pendientes</article><article><h2>'+str(sum(x["approved"]==1 for x in rows))+'</h2>Clubes aprobados</article></div><article><h2>Crear cuenta</h2><form method="post" action="/admin/capitanes/account">'+hidden("admin")+'<input name="username" required placeholder="Usuario"><input name="password" type="password" minlength="12" required placeholder="Contraseña"><button>Crear</button></form></article>'
+    for approved, title in ((0,"Solicitudes de club"),(1,"Capitanes aprobados")):
+        group=[x for x in rows if x["approved"]==approved]
+        s+='<details class="admin-fold"><summary><strong>'+title+'</strong><span class="admin-count">'+str(len(group))+'</span></summary><div class="admin-fold-body">'
+        if not group:s+='<p>No hay solicitudes.</p>'
+        for x in group:
+            s+='<article><strong>'+esc(x["username"])+'</strong><p>Club: '+esc(x["club_name"])+'</p><form method="post" action="/admin/capitanes/approval">'+hidden("admin")+'<input type="hidden" name="username" value="'+esc(x["username"])+'">'
+            if approved:s+='<button name="approved" value="0">Revocar</button>'
+            else:s+='<button name="approved" value="1">Aprobar</button> <button name="approved" value="reject">Rechazar</button>'
+            s+='</form></article>'
         s+='</div></details>'
     s+='<article><h2>Asignar clubes a torneos</h2>'
     for t in get_all():
@@ -115,7 +120,11 @@ async def approval(req:Request):
         with closing(db()) as c,c:
             if f.get("approved")!="1":
                 c.execute("DELETE FROM tournament_links WHERE club_id IN (SELECT club_id FROM captain_links WHERE username=?)",(f.get("username"),))
-            c.execute("UPDATE captain_links SET approved=? WHERE username=?",(int(f.get("approved")=="1"),f.get("username")))
+            if f.get("approved") in ("reject","0"):
+                c.execute("DELETE FROM captain_links WHERE username=?",(f.get("username"),))
+            elif f.get("approved")=="1":
+                c.execute("UPDATE captain_links SET approved=1 WHERE username=?",(f.get("username"),))
+            else:raise HTTPException(400,"Acción inválida")
     except sqlite3.IntegrityError:raise HTTPException(409,"Club ya aprobado para otro capitán")
     return RedirectResponse("/admin/capitanes",303)
 @router.post("/admin/capitanes/assign")
