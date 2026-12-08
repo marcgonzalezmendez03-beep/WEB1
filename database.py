@@ -63,7 +63,7 @@ class Connection:
             else:
                 self.rollback()
         finally:
-            pass
+            self.close()
 
 def connect(path):
     url = os.getenv("DATABASE_URL")
