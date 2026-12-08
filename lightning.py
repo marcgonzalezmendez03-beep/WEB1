@@ -114,7 +114,8 @@ def round_name(n):
 
 @router.get("/api/relampagos")
 def public_tournaments():
-    return {"tournaments":[dict(t,standings=standings(t)) if "league" in t else t for t in get_all()]}
+    from fastapi.responses import JSONResponse
+    return JSONResponse({"tournaments":[dict(t,standings=standings(t)) if "league" in t else t for t in get_all()]}, headers={"Cache-Control":"no-store, max-age=0"})
 
 def fixture(t,m,r,i,cup):
     text='<div class="admin-match"><div><strong>'+esc(m["a"] or "Pendiente")+' — '+esc(m["b"] or ("Pase directo" if m["bye"] else "Pendiente"))+'</strong><small>'+esc(m["time"].replace("T"," "))+'</small></div>'

@@ -354,8 +354,9 @@ def session_user(req):
             return username
     except (ValueError,TypeError):pass
     return None
-def auth_page(message=""):
-    return page('<p><a href="/">← Volver a la web</a></p><h2>Iniciar sesión</h2><p>Acceso para todos los seguidores y jugadores del club.</p>'+('<p role="alert">'+html.escape(message)+'</p>' if message else '')+'<form method="post" action="/login"><input name="username" placeholder="Usuario" maxlength="32" required autocomplete="username"><input name="password" type="password" placeholder="Contraseña" required autocomplete="current-password"><button>Entrar</button></form><h2>Crear cuenta</h2><form method="post" action="/register"><input name="username" placeholder="Elige un usuario" minlength="3" maxlength="32" required><input name="password" type="password" placeholder="Contraseña (mínimo 8 caracteres)" minlength="8" required><button>Registrarme</button></form>')
+def auth_page(message="", mode="login"):
+    alert='<p role="alert" class="auth-error">'+html.escape(message)+'</p>' if message else ''
+    return page("""<style>.auth-shell{max-width:440px;margin:clamp(20px,7vh,80px) auto}.auth-shell article{padding:32px}.auth-shell h1{font-size:36px}.auth-shell form{display:grid;gap:14px}.auth-shell label{display:grid;gap:6px;color:#ddd}.auth-shell input{width:100%}.auth-tabs{display:flex;gap:8px;margin:24px 0}.auth-tabs button{flex:1;background:#242833;color:#eee}.auth-tabs button[aria-selected=true]{background:#e7c780;color:#15110c}.auth-error{color:#ffb1a6}.auth-shell [hidden]{display:none!important}.auth-shell small{line-height:1.5}</style><div class="auth-shell"><a href="/">← Volver a la web</a><article><small>LOS INTOCABLES FC · CLUBES PRO</small><h1>Tu cuenta.</h1><p>Accede a tu equipo y gestiona tus partidos.</p><div class="auth-tabs"><button type="button" id="login-tab" onclick="switchAuth('login')">Iniciar sesión</button><button type="button" id="register-tab" onclick="switchAuth('register')">Crear usuario</button></div>"""+alert+"""<form id="login-form" method="post" action="/login"><label>Usuario<input name="username" required maxlength="32" autocomplete="username"></label><label>Contraseña<input name="password" type="password" required autocomplete="current-password"></label><button>Iniciar sesión →</button></form><form id="register-form" method="post" action="/register" hidden><label>Usuario<input name="username" required minlength="3" maxlength="32" autocomplete="username"></label><label>Contraseña<input name="password" type="password" minlength="8" maxlength="256" required autocomplete="new-password"></label><small>Con 8 caracteres es suficiente. Puedes usar más si quieres.</small><button>Crear mi cuenta →</button></form></article></div><script>function switchAuth(mode){for(const k of ['login','register']){document.getElementById(k+'-form').hidden=k!==mode;document.getElementById(k+'-tab').setAttribute('aria-selected',String(k===mode))}}switchAuth('"""+("register" if mode=="register" else "login")+"""');</script>""")
 @router.get("/login")
 def login_page(req:Request):
     user=session_user(req)
@@ -389,11 +390,11 @@ async def register(req:Request):
     username=d.get("username",[""])[0].strip().lower()
     password=d.get("password",[""])[0]
     if not re.fullmatch(r"[a-z0-9_-]{3,32}",username) or username=="admin" or len(password)<8 or len(password)>256:
-        return auth_page("Usa un usuario de 3 a 32 caracteres y una contraseña de 8 o más caracteres")
+        return auth_page("Usa un usuario de 3 a 32 caracteres y una contraseña de al menos 8 caracteres", "register")
     salt=secrets.token_hex(16)
     try:
         with conn() as c:c.execute("INSERT INTO users(username,salt,password_hash) VALUES(?,?,?)",(username,salt,hash_password(password,salt)))
-    except sqlite3.IntegrityError:return auth_page("Ese usuario ya existe")
+    except sqlite3.IntegrityError:return auth_page("Ese usuario ya existe", "register")
     resp=RedirectResponse("/perfil",status_code=303)
     resp.set_cookie("intocables_user",user_session(username),httponly=True,secure=True,samesite="lax",max_age=28800)
     return resp
