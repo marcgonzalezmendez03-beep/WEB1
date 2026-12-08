@@ -63,7 +63,7 @@ class Connection:
             else:
                 self.rollback()
         finally:
-            self.close()
+            pass
 
 def connect(path):
     url = os.getenv("DATABASE_URL")
@@ -74,4 +74,49 @@ def connect(path):
     import psycopg
     raw = psycopg.connect(url, connect_timeout=10, row_factory=row_factory)
     raw.execute("SELECT pg_advisory_xact_lock(726271)")
+    try:
+        restore_backup(raw)
+    except Exception:
+        raw.close()
+        raise
     return Connection(raw)
+
+def restore_backup(raw):
+    """Import the preserved SQLite snapshot once, in a single transaction."""
+    from psycopg import sql
+    raw.execute("CREATE TABLE IF NOT EXISTS migration_state (id INTEGER PRIMARY KEY)")
+    if raw.execute("SELECT id FROM migration_state WHERE id=1").fetchone():
+        return
+    if not raw.execute("SELECT to_regclass('migration_backup')").fetchone()[0]:
+        raise RuntimeError("Persistent migration backup missing")
+    row = raw.execute("SELECT data FROM migration_backup WHERE id=1").fetchone()
+    if not row:
+        raise RuntimeError("Persistent migration backup empty")
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "backup.sqlite3"
+        path.write_bytes(bytes(row[0]))
+        source = sqlite3.connect(str(path))
+        try:
+            if source.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise RuntimeError("SQLite backup integrity check failed")
+            tables = source.execute("SELECT name,sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").fetchall()
+            for name, ddl in tables:
+                if raw.execute("SELECT to_regclass(%s)", (name,)).fetchone()[0]:
+                    raise RuntimeError("Target table already exists: " + name)
+                ddl = re.sub(r"\bBLOB\b", "BYTEA", ddl, flags=re.I)
+                raw.execute(ddl)
+                ident = sql.Identifier(name)
+                columns = [r[1] for r in source.execute('PRAGMA table_info("' + name.replace('"','""') + '")')]
+                if name == "lightning_tournaments":
+                    raw.execute("ALTER TABLE lightning_tournaments ADD COLUMN rowid BIGSERIAL UNIQUE")
+                query = sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(ident, sql.SQL(",").join(map(sql.Identifier,columns)), sql.SQL(",").join(sql.Placeholder() for _ in columns))
+                rows = source.execute('SELECT * FROM "' + name.replace('"','""') + '" ORDER BY rowid').fetchall()
+                with raw.cursor() as cur:
+                    cur.executemany(query, rows)
+                if raw.execute(sql.SQL("SELECT count(*) FROM {}").format(ident)).fetchone()[0] != len(rows):
+                    raise RuntimeError("Row count mismatch: " + name)
+            for name, ddl in source.execute("SELECT name,sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL"):
+                raw.execute(ddl)
+            raw.execute("INSERT INTO migration_state VALUES(1)")
+        finally:
+            source.close()
