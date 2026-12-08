@@ -1,5 +1,6 @@
 """Panel privado para clasificar partidos importados al HUB."""
 import os, sqlite3, secrets, hmac, hashlib, time, json, html
+import database
 from pathlib import Path
 from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -229,10 +230,10 @@ def classify_pending(c):
 
 def conn():
     Path(DB).parent.mkdir(parents=True,exist_ok=True)
-    c=sqlite3.connect(DB, timeout=30)
+    c=database.connect(DB)
     c.execute("PRAGMA busy_timeout=30000")
     c.execute("PRAGMA synchronous=FULL")
-    c.row_factory=sqlite3.Row
+    if isinstance(c, sqlite3.Connection): c.row_factory=sqlite3.Row
     c.execute("CREATE TABLE IF NOT EXISTS matches (id TEXT PRIMARY KEY, played_at TEXT, opponent TEXT, home_goals INTEGER, away_goals INTEGER, league TEXT, raw TEXT)")
     if "league_origin" not in {row[1] for row in c.execute("PRAGMA table_info(matches)")}:
         try: c.execute("ALTER TABLE matches ADD COLUMN league_origin TEXT")
