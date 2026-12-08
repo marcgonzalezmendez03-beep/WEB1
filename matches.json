@@ -11387,6 +11387,20 @@
       }
     },
     {
+      "id": "archive-fc27-1",
+      "played_at": "2026-12-03",
+      "opponent": "IBERICAN ARMOUR",
+      "home_goals": 5,
+      "away_goals": 1,
+      "league": "afj",
+      "league_origin": "reference",
+      "details": {
+        "archive": true,
+        "source_url": "https://spotxi.app/en/stats/clubs/src-ea-fc27-5360/los-intocables",
+        "league_evidence": "Etiqueta de liga en captura aportada por el club"
+      }
+    },
+    {
       "id": "archive-fc27-2",
       "played_at": "2026-12-02",
       "opponent": "LA FAMILIA CF",
@@ -11580,6 +11594,6 @@
       }
     }
   ],
-  "history_count": 25,
-  "archive_count": 14
+  "history_count": 26,
+  "archive_count": 15
 }
