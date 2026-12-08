@@ -7,6 +7,8 @@ from pydantic import BaseModel
 
 router = APIRouter()
 DB = os.getenv("MATCHES_DB_PATH", "/tmp/intocables_matches.sqlite3")
+# Northflank: mount a persistent volume at /persist and set MATCHES_DB_PATH=/persist/intocables.sqlite3.
+# Never silently fall back to temporary storage when the configured database fails.
 _SESSION_KEY = os.getenv("ADMIN_SESSION_SECRET") or secrets.token_hex(32)
 _ADMIN_SALT = "b31d66d2f0a4c12a8e0d239c8f74a652"
 _ADMIN_HASH = "8f88641dc2be00cfed5f298d997d865871b379a099e291c7ef7045e65e8f1696"
@@ -227,7 +229,9 @@ def classify_pending(c):
 
 def conn():
     Path(DB).parent.mkdir(parents=True,exist_ok=True)
-    c=sqlite3.connect(DB)
+    c=sqlite3.connect(DB, timeout=30)
+    c.execute("PRAGMA busy_timeout=30000")
+    c.execute("PRAGMA synchronous=FULL")
     c.row_factory=sqlite3.Row
     c.execute("CREATE TABLE IF NOT EXISTS matches (id TEXT PRIMARY KEY, played_at TEXT, opponent TEXT, home_goals INTEGER, away_goals INTEGER, league TEXT, raw TEXT)")
     if "league_origin" not in {row[1] for row in c.execute("PRAGMA table_info(matches)")}:
