@@ -25,6 +25,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install 'psycopg[binary]>=3.2,<4'
+      - run: pip install -r requirements.txt
       - run: python -m py_compile database.py admin_panel.py captains.py lightning.py main.py
       - run: python test_postgresql_migration.py
+      - run: python test_postgresql_integration.py

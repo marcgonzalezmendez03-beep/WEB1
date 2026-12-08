@@ -26,6 +26,10 @@ async def periodic_sync():
 
 @asynccontextmanager
 async def lifespan(app):
+    from admin_panel import conn
+    from contextlib import closing
+    with closing(conn()):
+        pass
     task = asyncio.create_task(periodic_sync())
     match_task = asyncio.create_task(periodic_matches())
     career_task = asyncio.create_task(periodic_career())

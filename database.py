@@ -50,6 +50,7 @@ class Connection:
             self.execute(query, row)
     def commit(self):
         self.raw.commit()
+        self.raw.execute("SELECT pg_advisory_xact_lock(726271)")
     def rollback(self):
         self.raw.rollback()
     def close(self):
@@ -59,7 +60,7 @@ class Connection:
     def __exit__(self, typ, val, tb):
         try:
             if typ is None:
-                self.commit()
+                self.raw.commit()
             else:
                 self.rollback()
         finally:
