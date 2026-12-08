@@ -198,3 +198,80 @@ async def periodic():
         try:await asyncio.to_thread(sync_once)
         except Exception:logging.exception("Tournament synchronization")
         await asyncio.sleep(60)
+
+def match_context(c,req,tid,cup,r,i):
+    row=c.execute("SELECT payload FROM lightning_tournaments WHERE id=?",(tid,)).fetchone()
+    if not row:raise HTTPException(404)
+    t=json.loads(row[0])
+    try:
+        if min(r,i)<0 or cup < -1:raise IndexError()
+        rounds=t["league"] if cup==-1 else t["cups"][cup]["rounds"]
+        m=rounds[r][i]
+    except (IndexError,KeyError):raise HTTPException(404)
+    links={x["team"]:x["club_id"] for x in c.execute("SELECT * FROM tournament_links WHERE tournament=?",(tid,))}
+    u=session_user(req)
+    admin=False
+    try:guard(req);admin=True
+    except HTTPException:pass
+    if admin:u="admin"
+    club=c.execute("SELECT club_id FROM captain_links WHERE username=? AND approved=1",(u,)).fetchone() if u else None
+    side=next((x for x in ("a","b") if club and m[x] and links.get(m[x])==club[0]),None)
+    return t,m,rounds,u,admin,side,links
+
+def report_table(c):
+    c.execute("CREATE TABLE IF NOT EXISTS captain_reports (tid TEXT,cup INTEGER,r INTEGER,i INTEGER,side TEXT,ga INTEGER,gb INTEGER,PRIMARY KEY(tid,cup,r,i,side))")
+
+@router.get("/relampagos/partido/{tid}/{cup}/{r}/{i}")
+def match_center(req:Request,tid:str,cup:int,r:int,i:int):
+    with closing(db()) as c:
+        report_table(c)
+        t,m,rounds,u,admin,side,links=match_context(c,req,tid,cup,r,i)
+        reports=c.execute("SELECT side,ga,gb FROM captain_reports WHERE tid=? AND cup=? AND r=? AND i=?",(tid,cup,r,i)).fetchall()
+    url=f"/relampagos/partido/{tid}/{cup}/{r}/{i}"
+    score=" – : – " if m["score"] is None else " : ".join(map(str,m["score"]))
+    s='<p><a href="/">← Volver a la web</a></p><article style="border:1px solid #d6ad5c;padding:24px;text-align:center;background:radial-gradient(ellipse at top,#45371e,#111318 70%)"><small style="color:#e4bd70">⚡ '+esc(t["name"])+' · '+esc("Jornada "+str(r+1) if cup==-1 else t["cups"][cup]["name"])+'</small><p>'+esc(m["time"].replace("T"," · "))+'</p><div style="display:grid;grid-template-columns:1fr auto 1fr;gap:12px;align-items:center"><h2>◈<br>'+esc(m["a"] or "Pendiente")+'</h2><strong style="font-size:clamp(24px,6vw,48px)">'+esc(score)+'</strong><h2>◈<br>'+esc(m["b"] or "Pendiente")+'</h2></div><p>'+esc(("Verificado por EA" if m.get("source")=="EA" else "Resultado confirmado") if m["score"] is not None else "Pendiente de resultado")+'</p></article>'
+    s+='<article><h2>Verificación automática EA</h2><p>'+("Ambos clubes vinculados. Búsqueda automática durante el margen horario." if all(links.get(m[x]) for x in ("a","b")) else "Falta asignar uno o ambos clubes de EA en el panel de administración.")+'</p>'
+    if (admin or side) and m["score"] is None and m["a"] and m["b"]:
+        s+='<form method="post" action="'+url+'/buscar">'+hidden(u)+'<button>Buscar resultado en EA</button></form></article><article><h2>Reportar resultado</h2><p>Introduce el marcador en orden local - visitante. Los dos capitanes deben coincidir; si discrepan, revisará el administrador.</p><form method="post" action="'+url+'/reportar">'+hidden(u)+'<label>'+esc(m["a"])+' <input type="number" name="ga" min="0" max="99" required></label><label>'+esc(m["b"])+' <input type="number" name="gb" min="0" max="99" required></label><button>Enviar marcador</button></form>'
+    elif not u:s+='<p><a href="/login">Inicia sesión para reportar</a></p>'
+    elif not (admin or side):s+='<p>Solo los capitanes aprobados y asignados a este partido pueden reportar.</p>'
+    if reports and (admin or side):
+        s+='<p>'+esc("En revisión: marcadores distintos" if len(reports)==2 and tuple(reports[0])[1:]!=tuple(reports[1])[1:] else "Reporte recibido")+'</p>'
+        for x in reports:s+='<p>'+esc("Local" if x[0]=="a" else "Visitante")+' · '+str(x[1])+' : '+str(x[2])+'</p>'
+    return page(s+'</article>')
+
+@router.post("/relampagos/partido/{tid}/{cup}/{r}/{i}/reportar")
+async def report_match(req:Request,tid:str,cup:int,r:int,i:int):
+    with closing(db()) as c:
+        t,m,rounds,u,admin,side,links=match_context(c,req,tid,cup,r,i)
+        if not (admin or side):raise HTTPException(403)
+    f=await form(req,u)
+    try:ga,gb=int(f["ga"]),int(f["gb"])
+    except (ValueError,KeyError):raise HTTPException(400)
+    if not (0<=ga<=99 and 0<=gb<=99):raise HTTPException(400)
+    with closing(db()) as c,c:
+        report_table(c)
+        c.execute("BEGIN IMMEDIATE")
+        t,m,rounds,u,admin,side,links=match_context(c,req,tid,cup,r,i)
+        if not (admin or side):raise HTTPException(403)
+        if m["score"] is not None or not m["a"] or not m["b"]:raise HTTPException(409)
+        if datetime.now(TZ)<datetime.fromisoformat(m["time"]).replace(tzinfo=TZ):raise HTTPException(409,"Partido aún no iniciado")
+        if side:c.execute("INSERT OR REPLACE INTO captain_reports VALUES(?,?,?,?,?,?,?)",(tid,cup,r,i,side,ga,gb))
+        rows=c.execute("SELECT ga,gb FROM captain_reports WHERE tid=? AND cup=? AND r=? AND i=?",(tid,cup,r,i)).fetchall()
+        if (admin or (len(rows)==2 and tuple(rows[0])==tuple(rows[1]))) and (cup==-1 or ga!=gb):
+            m.update(score=[ga,gb],source="Manual" if admin else "Capitanes")
+            if cup==-1:qualify(t)
+            else:
+                m["winner"]=m["a"] if ga>gb else m["b"]
+                advance(rounds)
+            c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(t,ensure_ascii=False),tid))
+    return RedirectResponse(f"/relampagos/partido/{tid}/{cup}/{r}/{i}",303)
+
+@router.post("/relampagos/partido/{tid}/{cup}/{r}/{i}/buscar")
+async def search_match(req:Request,tid:str,cup:int,r:int,i:int):
+    with closing(db()) as c:
+        t,m,rounds,u,admin,side,links=match_context(c,req,tid,cup,r,i)
+        if not (admin or side):raise HTTPException(403)
+    await form(req,u)
+    await asyncio.to_thread(sync_once)
+    return RedirectResponse(f"/relampagos/partido/{tid}/{cup}/{r}/{i}",303)
