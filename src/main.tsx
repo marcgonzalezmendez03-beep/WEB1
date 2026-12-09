@@ -1,3 +1,4 @@
+import {StreamOverlays} from './StreamOverlays';
 import {portraitUrl,loadPortraits,paintPortrait} from './playerPortraits';
 import {MediaStudio,ClipEditor} from './MediaStudio';
 import {formationNames,formationRows,type Formation} from './formations';
@@ -8,10 +9,11 @@ import { SeasonReveal } from './SeasonReveal';
 import { BroadcastStudio } from './BroadcastStudio';
 
 import {Lightning} from './Lightning';
-type Page = 'relampagos' | 'media' | 'season' | 'broadcast' | 'videos' | 'inicio' | 'competiciones' | 'partidos' | 'plantilla' | 'clasificaciones' | 'alineacion';
+type Page = 'overlays' | 'relampagos' | 'media' | 'season' | 'broadcast' | 'videos' | 'inicio' | 'competiciones' | 'partidos' | 'plantilla' | 'clasificaciones' | 'alineacion';
 type StandingsRow = {position?:string|number;team?:string;played?:string|number;won?:string|number;drawn?:string|number;lost?:string|number;gd?:string|number;points?:string|number};
 type Competition = {id:string;name:string;status:string;message?:string;standings?:StandingsRow[];matches?:unknown[];updated_at?:string|null};
 const links: {id:Page;name:string;description:string;number:string}[] = [
+ {id:'overlays',name:'Stream Overlays',description:'Gold Elite · introducción cinematográfica y OBS',number:'08'},
  {id:'competiciones',name:'Competiciones',description:'AFJ 4ª · VPG 5ª · Bronze Zero',number:'01'},
  {id:'partidos',name:'Partidos',description:'Calendario y resultados',number:'02'},
  {id:'plantilla',name:'Plantilla',description:'Conoce a nuestros jugadores',number:'03'},
@@ -398,7 +400,7 @@ const clubDesign=`
 function App(){
  const [players,setPlayers]=useState<string[][]>(initialPlayers);
  useEffect(()=>{fetch('/api/roster',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('Plantilla no disponible');return r.json()}).then(d=>{if(Array.isArray(d.players))setPlayers(d.players)}).catch(()=>{});},[]);
- const [page,setPage]=useState<Page>('inicio');
+ const [page,setPage]=useState<Page>(new URLSearchParams(location.search).get('overlay')==='lineup'?'overlays':'inicio');
  const [comps,setComps]=useState<Competition[]>([]);
  const [loading,setLoading]=useState(true);
  const [account,setAccount]=useState<{logged_in:boolean;username:string|null;is_admin:boolean}>({logged_in:false,username:null,is_admin:false});
@@ -410,7 +412,7 @@ function App(){
  {page==='inicio'?<main className="wrap home"><div className="club-hero"><div className="club-hero-copy"><div className="eyebrow">EST. 2026 <span style={{margin:"0 12px",opacity:.4}}> / </span> CLUBES PRO · FC 27</div><h1 className="hero-title">LOS <span>INTOCABLES.</span></h1><p className="subtitle">Bienvenido a la web oficial de Los Intocables FC. Sigue al equipo, consulta los resultados y descubre nuestra plantilla.</p><div className="legend-hero-actions"><button onClick={()=>go("partidos")}>EXPLORAR PARTIDOS ↗</button><button onClick={()=>go("plantilla")}>CONOCE AL EQUIPO</button></div></div><div className="hero-visual" aria-hidden="true"><div className="hero-mark">LI</div></div></div><div className="club-section-head"><h2>Competiciones</h2><button onClick={()=>go("clasificaciones")}>Ver clasificaciones →</button></div><div className="club-competitions">{names.map(([id,name])=><button key={id} onClick={()=>go("clasificaciones")}><small>COMPETICIÓN OFICIAL</small><strong>{name}</strong></button>)}</div><div className="club-section-head"><h2>Explora el club</h2></div><div className="tiles">{links.map(x=><button className="tile" key={x.id} onClick={()=>go(x.id)}><div className="tile-top"><span>↗</span></div><h2>{x.name}</h2><p>{x.description}</p></button>)}</div></main>:
  <main key={page} className="wrap section"><button className="back" onClick={()=>go('inicio')}>← Volver al inicio</button><div className="eyebrow" style={{marginTop:35}}>Los Intocables · FC 27</div><h1 className="title">{titles[page]}</h1>
  {page==='plantilla'?<div className="players">{players.map(([name,pos,num,photo],i)=><div className="player" key={i}><div className="player-art"><span className="num">{num}</span>{portraitUrl([name,pos,num,photo])&&<img src={portraitUrl([name,pos,num,photo])} alt={name} loading="lazy" onError={e=>{e.currentTarget.hidden=true}}/>}</div><div className="player-info"><strong>{name}</strong><small>{pos} · #{num}</small></div></div>)}</div>:
- page==='media'?<MediaHub players={players} competitions={comps}/>:page==='season'?<SeasonReveal players={players}/>:page==='broadcast'?<BroadcastStudio players={players} competitions={comps}/>:
+ page==='overlays'?<StreamOverlays players={players}/>:page==='media'?<MediaHub players={players} competitions={comps}/>:page==='season'?<SeasonReveal players={players}/>:page==='broadcast'?<BroadcastStudio players={players} competitions={comps}/>:
  page==='videos'?<><VideosClips/><ClipEditor/></>:
  page==='relampagos'?<Lightning isAdmin={account.is_admin}/>:page==='alineacion'?<Lineup players={players}/>:
  page==='competiciones'?<div className="cards">{names.map(([id,name])=>{const c=comps.find(x=>x.id===id);return <article className="card" key={id}><div className="tag">COMPETICIÓN</div><h3>{name}</h3><p>{loading?'Cargando información…':c?.standings?.length?'Clasificación disponible: '+c.standings.length+' equipos.':'Clasificación pendiente de datos verificados.'}</p><button className="back" onClick={()=>go('clasificaciones')}>Ver clasificaciones →</button></article>})}</div>:
