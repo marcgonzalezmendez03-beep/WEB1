@@ -480,6 +480,8 @@ class SiteBoundary extends Component<{children:ReactNode},{error:string}> {
  static getDerivedStateFromError(error:unknown){return {error:String(error)}}
  render(){return this.state.error?<main style={{background:'#101114',color:'#fff',minHeight:'100vh',padding:32,fontFamily:'system-ui'}}><h1>Los Intocables FC 27</h1><p>No se pudo cargar la interfaz.</p><pre style={{whiteSpace:'pre-wrap'}}>{this.state.error}</pre><button onClick={()=>location.reload()}>Volver a cargar</button> <a style={{color:'#ffd56b'}} href="/admin">Panel de control</a></main>:this.props.children}
 }
+function StandaloneLineup(){const [players,setPlayers]=useState<string[][]>(initialPlayers);const [ready,setReady]=useState(false);useEffect(()=>{fetch('/api/roster',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(d=>{if(Array.isArray(d?.players))setPlayers(d.players)}).catch(()=>{}).finally(()=>setReady(true));},[]);return <><style>{'html,body,#root{margin:0!important;padding:0!important;width:100%;height:100%;overflow:hidden;background:#000!important}'}</style>{ready&&<StreamOverlays players={players}/>}</>}
 const statsOverlay=new URLSearchParams(location.search).get('overlay')==='stats';
+const lineupOverlay=new URLSearchParams(location.search).get('overlay')==='lineup';
 if(statsOverlay){document.documentElement.style.setProperty('background','transparent','important');document.body.style.setProperty('background','transparent','important');}
-createRoot(document.getElementById('root')!).render(<SiteBoundary>{statsOverlay?<StreamPlayerStats/>:<App />}</SiteBoundary>);
+createRoot(document.getElementById('root')!).render(<SiteBoundary>{statsOverlay?<StreamPlayerStats/>:lineupOverlay?<StandaloneLineup/>:<App />}</SiteBoundary>);
