@@ -167,3 +167,45 @@ async def render_clip(key: str, body: RenderRequest):
                 await proc.wait()
             output.unlink(missing_ok=True)
             raise
+
+from fastapi.responses import StreamingResponse
+import base64
+import json
+scan_lock=asyncio.Lock()
+
+@router.get("/frames/{key}")
+async def scan_frames(key:str, start:float=0):
+    job=jobs.get(key,{})
+    if job.get("status")!="ready":
+        raise HTTPException(404)
+    if not math.isfinite(start) or start<0:
+        raise HTTPException(400)
+    if scan_lock.locked():
+        raise HTTPException(429,"Otro análisis está en curso")
+    async def stream():
+        async with scan_lock:
+            proc=await asyncio.create_subprocess_exec("ffmpeg","-nostdin","-loglevel","error","-ss",str(start),"-i",job["source"],"-an","-sn","-vf","fps=1,crop=trunc(iw*0.32/2)*2:trunc(ih*0.16/2)*2:0:0,scale=640:-2","-c:v","mjpeg","-q:v","3","-threads","2","-f","image2pipe","pipe:1",stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
+            buf=bytearray()
+            t=start
+            try:
+                while True:
+                    chunk=await asyncio.wait_for(proc.stdout.read(65536),90)
+                    if not chunk: break
+                    buf.extend(chunk)
+                    while True:
+                        a=buf.find(b"\xff\xd8")
+                        b=buf.find(b"\xff\xd9",a+2) if a>=0 else -1
+                        if b<0: break
+                        frame=bytes(buf[a:b+2])
+                        del buf[:b+2]
+                        yield json.dumps({"t":t,"jpeg":base64.b64encode(frame).decode()})+"\n"
+                        t+=1
+                    if len(buf)>4*1024*1024:
+                        raise RuntimeError("Fotograma inválido")
+                await proc.wait()
+                yield json.dumps({"done":proc.returncode==0})+"\n"
+            finally:
+                if proc.returncode is None:
+                    proc.kill()
+                    await proc.wait()
+    return StreamingResponse(stream(),media_type="application/x-ndjson",headers={"X-Accel-Buffering":"no","Cache-Control":"no-store"})
