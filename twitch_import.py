@@ -20,7 +20,7 @@ async def download_vod(key, vod):
     try:
         proc = await asyncio.create_subprocess_exec(
             "yt-dlp", "--no-playlist", "--no-progress", "--no-warnings",
-            "-f", "best[height<=720]/best", "--downloader", "native",
+            "-f", "best", "--downloader", "native",
             "--hls-use-mpegts", "--remux-video", "mp4",
             "-o", str(root / (key + ".%(ext)s")),
             "https://www.twitch.tv/videos/" + vod,
@@ -75,3 +75,61 @@ async def video(key: str):
     if jobs.get(key, {}).get("status") != "ready":
         raise HTTPException(404)
     return FileResponse(root / (key+".mp4"), media_type="video/mp4")
+
+import math
+from fastapi.responses import Response
+class RenderRequest(BaseModel):
+    start: float
+    end: float
+    quality: int = 1080
+    vertical: bool = True
+    focus: float = 50
+    focus_y: float = 50
+    zoom: float = 1
+    points: list[list[float]] = []
+
+render_lock = asyncio.Lock()
+
+@router.post("/render/{key}")
+async def render_clip(key: str, body: RenderRequest):
+    if jobs.get(key, {}).get("status") != "ready":
+        raise HTTPException(404)
+    if body.quality not in (720,1080,1440) or not all(math.isfinite(x) for x in (body.start,body.end,body.focus,body.focus_y,body.zoom)) or not 0 <= body.start < body.end <= body.start+120 or not 1 <= body.zoom <= 3:
+        raise HTTPException(400,"Configuración inválida")
+    if render_lock.locked():
+        raise HTTPException(429,"Renderizador ocupado")
+    q=body.quality
+    w,h=(q,q*16//9) if body.vertical else (q*16//9,q)
+    fx=max(0,min(1,body.focus/100))
+    fy=max(0,min(1,body.focus_y/100))
+    z=body.zoom
+    cw=f"trunc(min(iw,ih*{w}/{h})/{z}/2)*2"
+    ch=f"trunc(min(ih,iw*{h}/{w})/{z}/2)*2"
+    x=f"(iw-ow)*{fx}"
+    y=f"(ih-oh)*{fy}"
+    pts=body.points
+    if body.vertical and 1<len(pts)<=300 and all(len(p)==3 and all(math.isfinite(v) for v in p) for p in pts):
+        pts=sorted(pts)
+        def expr(axis, dim, out, offset):
+            vals=[(max(0,p[0]-body.start),max(0,min(1,p[axis]))) for p in pts]
+            e=str(vals[-1][1])
+            for (a,u),(b,v) in reversed(list(zip(vals,vals[1:]))):
+                if b>a:
+                    e=f"if(lt(t,{b}),{u}+({v-u})*clip((t-{a})/{b-a},0,1),{e})"
+            return f"clip(({e})*{dim}-{out}/2+{offset}*({dim}-{out}),0,{dim}-{out})"
+        x=expr(1,"iw","ow",.5-fx)
+        y=expr(2,"ih","oh",.5-fy)
+    vf=f"crop=w='{cw}':h='{ch}':x='{x}':y='{y}',scale={w}:{h}:flags=lanczos,setsar=1"
+    output=root/(secrets.token_hex(16)+".mp4")
+    async with render_lock:
+        proc=await asyncio.create_subprocess_exec("ffmpeg","-hide_banner","-loglevel","error","-ss",str(body.start),"-i",str(root/(key+".mp4")),"-t",str(body.end-body.start),"-vf",vf,"-c:v","libx264","-preset","fast","-crf","17","-maxrate",str({720:8,1080:16,1440:28}[q])+"M","-bufsize",str({720:16,1080:32,1440:56}[q])+"M","-pix_fmt","yuv420p","-threads","2","-c:a","aac","-b:a","256k","-movflags","+faststart","-y",str(output),stderr=asyncio.subprocess.PIPE)
+        try:
+            _,err=await asyncio.wait_for(proc.communicate(),600)
+            if proc.returncode:
+                raise HTTPException(500,"No se pudo renderizar el clip")
+            return Response(output.read_bytes(),media_type="video/mp4")
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+            output.unlink(missing_ok=True)
