@@ -1,21 +1,21 @@
 {
   "source_url": "https://virtualprogaming.com/league/quinta-division-c",
-  "verified_at": "2026-12-10T03:17:15.180187+00:00",
+  "verified_at": "2026-12-10T23:00:01.883460+00:00",
   "matches": [],
   "standings": [
     {
       "position": "1",
-      "team": "GOLL DAMM",
-      "played": "32",
+      "team": "PULCHRA CLUB",
+      "played": "34",
       "won": "—",
       "drawn": "—",
       "lost": "—",
-      "points": "77"
+      "points": "83"
     },
     {
       "position": "2",
-      "team": "PULCHRA CLUB",
-      "played": "32",
+      "team": "GOLL DAMM",
+      "played": "34",
       "won": "—",
       "drawn": "—",
       "lost": "—",
@@ -33,20 +33,20 @@
     {
       "position": "4",
       "team": "LOS INKAPACES",
-      "played": "32",
+      "played": "34",
       "won": "—",
       "drawn": "—",
       "lost": "—",
-      "points": "71"
+      "points": "74"
     },
     {
       "position": "5",
       "team": "FUT Laurel",
-      "played": "33",
+      "played": "34",
       "won": "—",
       "drawn": "—",
       "lost": "—",
-      "points": "69"
+      "points": "72"
     },
     {
       "position": "6",
@@ -59,6 +59,15 @@
     },
     {
       "position": "7",
+      "team": "MODO DIABLO FC",
+      "played": "35",
+      "won": "—",
+      "drawn": "—",
+      "lost": "—",
+      "points": "58"
+    },
+    {
+      "position": "8",
       "team": "BARRIADA SUR",
       "played": "34",
       "won": "—",
@@ -67,31 +76,22 @@
       "points": "56"
     },
     {
-      "position": "8",
-      "team": "MODO DIABLO FC",
-      "played": "34",
+      "position": "9",
+      "team": "LOS INTOCABLES",
+      "played": "33",
       "won": "—",
       "drawn": "—",
       "lost": "—",
-      "points": "55"
+      "points": "50"
     },
     {
-      "position": "9",
+      "position": "10",
       "team": "NORDIKA ESPORTS",
       "played": "34",
       "won": "—",
       "drawn": "—",
       "lost": "—",
       "points": "48"
-    },
-    {
-      "position": "10",
-      "team": "LOS INTOCABLES",
-      "played": "32",
-      "won": "—",
-      "drawn": "—",
-      "lost": "—",
-      "points": "47"
     },
     {
       "position": "11",
@@ -104,26 +104,26 @@
     },
     {
       "position": "12",
+      "team": "ZENITHF FC",
+      "played": "33",
+      "won": "—",
+      "drawn": "—",
+      "lost": "—",
+      "points": "46"
+    },
+    {
+      "position": "13",
       "team": "80TAZO ESPORTS",
-      "played": "32",
+      "played": "34",
       "won": "—",
       "drawn": "—",
       "lost": "—",
       "points": "44"
     },
     {
-      "position": "13",
-      "team": "ZENITHF FC",
-      "played": "32",
-      "won": "—",
-      "drawn": "—",
-      "lost": "—",
-      "points": "43"
-    },
-    {
       "position": "14",
       "team": "MACAW ESPORTS",
-      "played": "31",
+      "played": "32",
       "won": "—",
       "drawn": "—",
       "lost": "—",
@@ -132,7 +132,7 @@
     {
       "position": "15",
       "team": "GOLDENLIONS FC",
-      "played": "32",
+      "played": "34",
       "won": "—",
       "drawn": "—",
       "lost": "—",
@@ -140,21 +140,21 @@
     },
     {
       "position": "16",
+      "team": "GENESIS ESPORTS",
+      "played": "33",
+      "won": "—",
+      "drawn": "—",
+      "lost": "—",
+      "points": "32"
+    },
+    {
+      "position": "17",
       "team": "DUCKS STRIKERS",
       "played": "31",
       "won": "—",
       "drawn": "—",
       "lost": "—",
       "points": "30"
-    },
-    {
-      "position": "17",
-      "team": "GENESIS ESPORTS",
-      "played": "32",
-      "won": "—",
-      "drawn": "—",
-      "lost": "—",
-      "points": "29"
     },
     {
       "position": "18",
