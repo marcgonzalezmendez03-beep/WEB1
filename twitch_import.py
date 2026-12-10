@@ -1,8 +1,6 @@
 import asyncio
 import re
 import tempfile
-import os
-import shutil
 import time
 import secrets
 from pathlib import Path
@@ -16,41 +14,56 @@ jobs = {}
 class ImportRequest(BaseModel):
     url: str
 
+from urllib.parse import urlsplit, urljoin
+from urllib.request import build_opener, HTTPRedirectHandler, Request
+from fastapi.responses import Response
+def trusted(url):
+    p=urlsplit(url)
+    return p.scheme=="https" and not p.username and not p.password and p.port in (None,443) and any(p.hostname and (p.hostname==d or p.hostname.endswith("."+d)) for d in ("twitch.tv","ttvnw.net","cloudfront.net"))
+class SafeRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not trusted(newurl):
+            raise ValueError("CDN no permitido")
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
+def fetch_cdn(url, limit):
+    if not trusted(url):
+        raise ValueError("CDN no permitido")
+    with build_opener(SafeRedirect()).open(Request(url,headers={"User-Agent":"Mozilla/5.0"}),timeout=30) as r:
+        data=r.read(limit+1)
+        if len(data)>limit:
+            raise ValueError("Segmento demasiado grande")
+        return data
 async def download_vod(key, vod):
-    job = jobs[key]
-    proc = None
+    job=jobs[key]
+    proc=None
     try:
-        proc = await asyncio.create_subprocess_exec(
-            "yt-dlp", "--no-playlist", "--no-progress", "--no-warnings",
-            "-f", "best", "--downloader", "native",
-            "--hls-use-mpegts", "--remux-video", "mp4",
-            "-o", str(root / (key + ".%(ext)s")),
-            "https://www.twitch.tv/videos/" + vod,
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-        deadline = time.monotonic() + int(os.getenv('VOD_DOWNLOAD_TIMEOUT', '21600'))
-        while proc.returncode is None:
-            if time.monotonic() > deadline:
-                raise RuntimeError("La descarga ha superado el tiempo máximo configurado")
-            if shutil.disk_usage(root).free < 512 * 1024 * 1024:
-                raise RuntimeError("Espacio insuficiente en el servidor para este directo")
-            job["downloaded_bytes"] = sum(p.stat().st_size for p in root.glob(key+"*") if p.is_file())
-            try:
-                await asyncio.wait_for(proc.wait(), 2)
-            except asyncio.TimeoutError:
-                pass
-        if proc.returncode or not (root / (key+".mp4")).is_file():
-            raise RuntimeError("No se pudo importar el VOD público de Twitch")
-        job["status"] = "ready"
+        proc=await asyncio.create_subprocess_exec("yt-dlp","--no-playlist","-f","best","-g","https://www.twitch.tv/videos/"+vod,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
+        out,_=await asyncio.wait_for(proc.communicate(),90)
+        source=out.decode().strip()
+        if proc.returncode or not trusted(source):
+            raise RuntimeError("No se pudo resolver el directo público")
+        playlist=(await asyncio.to_thread(fetch_cdn,source,8*1024*1024)).decode()
+        if "#EXTINF:" not in playlist or "#EXT-X-ENDLIST" not in playlist or "#EXT-X-KEY:" in playlist or "#EXT-X-MAP:" in playlist:
+            raise RuntimeError("Formato HLS no compatible")
+        segments=[]
+        lines=[]
+        for line in playlist.splitlines():
+            if line and not line.startswith("#"):
+                target=urljoin(source,line)
+                if not trusted(target):
+                    raise RuntimeError("CDN no permitido")
+                lines.append(f"/api/twitch/segment/{key}/{len(segments)}")
+                segments.append(target)
+            else:
+                lines.append(line)
+        job.update(status="ready",source=source,segments=segments,playlist="\n".join(lines)+"\n")
     except Exception as exc:
-        job.update(status="error", error=str(exc))
+        job.update(status="error",error=str(exc))
     finally:
         if proc and proc.returncode is None:
             proc.kill()
             await proc.wait()
-        if job["status"] != "ready":
-            for p in root.glob(key+"*"):
-                p.unlink(missing_ok=True)
-        job["finished"] = time.time()
+        job["finished"]=time.time()
 
 @router.post("/import")
 async def start_import(body: ImportRequest):
@@ -73,13 +86,27 @@ async def start_import(body: ImportRequest):
 async def status(key: str):
     if key not in jobs:
         raise HTTPException(404)
-    return jobs[key]
+    return {k:v for k,v in jobs[key].items() if k not in ('source','segments','playlist')}
 
 @router.get("/video/{key}")
 async def video(key: str):
     if jobs.get(key, {}).get("status") != "ready":
         raise HTTPException(404)
-    return FileResponse(root / (key+".mp4"), media_type="video/mp4")
+    return Response(jobs[key]["playlist"],media_type="application/vnd.apple.mpegurl")
+
+segment_limit=asyncio.Semaphore(8)
+@router.get("/segment/{key}/{index}")
+async def segment(key:str,index:int):
+    job=jobs.get(key,{})
+    segments=job.get("segments",[])
+    if not 0<=index<len(segments):
+        raise HTTPException(404)
+    async with segment_limit:
+        try:
+            data=await asyncio.to_thread(fetch_cdn,segments[index],64*1024*1024)
+        except Exception:
+            raise HTTPException(502,"Segmento no disponible")
+    return Response(data,media_type="video/mp2t",headers={"Cache-Control":"private, max-age=600"})
 
 import math
 from starlette.background import BackgroundTask
@@ -128,7 +155,7 @@ async def render_clip(key: str, body: RenderRequest):
     vf=f"crop=w='{cw}':h='{ch}':x='{x}':y='{y}',scale={w}:{h}:flags=lanczos,setsar=1"
     output=root/(secrets.token_hex(16)+".mp4")
     async with render_lock:
-        proc=await asyncio.create_subprocess_exec("ffmpeg","-hide_banner","-loglevel","error","-ss",str(body.start),"-i",str(root/(key+".mp4")),"-t",str(body.end-body.start),"-vf",vf,"-c:v","libx264","-preset","fast","-crf","17","-maxrate",str({720:8,1080:16,1440:28}[q])+"M","-bufsize",str({720:16,1080:32,1440:56}[q])+"M","-pix_fmt","yuv420p","-threads","2","-c:a","aac","-b:a","256k","-movflags","+faststart","-y",str(output),stderr=asyncio.subprocess.PIPE)
+        proc=await asyncio.create_subprocess_exec("ffmpeg","-hide_banner","-loglevel","error","-ss",str(body.start),"-i",jobs[key]["source"],"-t",str(body.end-body.start),"-vf",vf,"-c:v","libx264","-preset","fast","-crf","17","-maxrate",str({720:8,1080:16,1440:28}[q])+"M","-bufsize",str({720:16,1080:32,1440:56}[q])+"M","-pix_fmt","yuv420p","-threads","2","-c:a","aac","-b:a","256k","-movflags","+faststart","-y",str(output),stderr=asyncio.subprocess.PIPE)
         try:
             _,err=await asyncio.wait_for(proc.communicate(),600)
             if proc.returncode:
