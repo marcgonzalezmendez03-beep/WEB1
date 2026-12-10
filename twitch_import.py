@@ -1,6 +1,8 @@
 import asyncio
 import re
 import tempfile
+import os
+import shutil
 import time
 import secrets
 from pathlib import Path
@@ -25,10 +27,13 @@ async def download_vod(key, vod):
             "-o", str(root / (key + ".%(ext)s")),
             "https://www.twitch.tv/videos/" + vod,
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-        deadline = time.monotonic() + 1800
+        deadline = time.monotonic() + int(os.getenv('VOD_DOWNLOAD_TIMEOUT', '21600'))
         while proc.returncode is None:
-            if time.monotonic() > deadline or sum(p.stat().st_size for p in root.glob(key+"*") if p.is_file()) > 2_000_000_000:
-                raise RuntimeError("El vídeo supera el límite de tiempo o tamaño")
+            if time.monotonic() > deadline:
+                raise RuntimeError("La descarga ha superado el tiempo máximo configurado")
+            if shutil.disk_usage(root).free < 512 * 1024 * 1024:
+                raise RuntimeError("Espacio insuficiente en el servidor para este directo")
+            job["downloaded_bytes"] = sum(p.stat().st_size for p in root.glob(key+"*") if p.is_file())
             try:
                 await asyncio.wait_for(proc.wait(), 2)
             except asyncio.TimeoutError:
@@ -53,14 +58,14 @@ async def start_import(body: ImportRequest):
     if not match:
         raise HTTPException(400, "Introduce un enlace de vídeo guardado de Twitch")
     for key, job in list(jobs.items()):
-        if job.get("finished", time.time()) < time.time()-3600:
+        if job.get("finished", time.time()) < time.time()-86400:
             for p in root.glob(key+"*"):
                 p.unlink(missing_ok=True)
             del jobs[key]
-    if any(j["status"] == "loading" for j in jobs.values()) or len(jobs) >= 2:
+    if any(j["status"] == "loading" for j in jobs.values()) :
         raise HTTPException(429, "Importador ocupado; inténtalo más tarde")
     key = secrets.token_hex(16)
-    jobs[key] = {"status":"loading"}
+    jobs[key] = {"status":"loading", "downloaded_bytes":0}
     asyncio.create_task(download_vod(key, match.group(1)))
     return {"id":key}
 
