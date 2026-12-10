@@ -14,7 +14,7 @@ export function MediaStudio({players}:{players:string[][]}){
 export function ClipEditor(){
  const video=useRef<HTMLVideoElement>(null),canvas=useRef<HTMLCanvasElement>(null),[url,setUrl]=useState(''),[start,setStart]=useState(0),[end,setEnd]=useState(30),[length,setLength]=useState(0),[vertical,setVertical]=useState(false),[title,setTitle]=useState(''),[crop,setCrop]=useState(false),[focus,setFocus]=useState(50),[focusY,setFocusY]=useState(50),[zoom,setZoom]=useState(1),[busy,setBusy]=useState(false),[status,setStatus]=useState('');
  useEffect(()=>()=>{if(url)URL.revokeObjectURL(url)},[url]);
- const [dragging,setDragging]=useState(false),[goal,setGoal]=useState<number|null>(null),[before,setBefore]=useState(15),[after,setAfter]=useState(4);
+ const [dragging,setDragging]=useState(false),[goal,setGoal]=useState<number|null>(null),[before,setBefore]=useState(15),[after,setAfter]=useState(10);
  const acceptVideo=(file:File|undefined)=>{if(!file||busy)return;if(!file.type.startsWith('video/')&&!/\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(file.name)){setStatus('Selecciona un archivo de vídeo compatible.');return}setGoal(null);setLength(0);setUrl(URL.createObjectURL(file));setStatus('Vídeo cargado: '+file.name)};
  useEffect(()=>{const paste=(e:ClipboardEvent)=>{if(busy||!canvas.current?.parentElement?.getClientRects().length)return;const file=Array.from(e.clipboardData?.files||[]).find(f=>f.type.startsWith('video/')||/\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(f.name));if(file){e.preventDefault();acceptVideo(file)}};window.addEventListener('paste',paste);return()=>window.removeEventListener('paste',paste)},[busy]);
 
