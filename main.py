@@ -40,6 +40,8 @@ async def lifespan(app):
         await asyncio.gather(task, match_task, career_task, captain_task, return_exceptions=True)
 
 app = FastAPI(title="Los Intocables FC 27", lifespan=lifespan)
+from twitch_import import router as twitch_router
+app.include_router(twitch_router)
 app.include_router(admin_router)
 app.include_router(lightning_router)
 app.include_router(captain_router)
