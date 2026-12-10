@@ -209,3 +209,77 @@ async def scan_frames(key:str, start:float=0):
                     proc.kill()
                     await proc.wait()
     return StreamingResponse(stream(),media_type="application/x-ndjson",headers={"X-Accel-Buffering":"no","Cache-Control":"no-store"})
+
+analysis_tasks={}
+async def background_scan(key):
+    job=jobs[key]
+    state=job["analysis"]
+    proc=None
+    baseline=None
+    pending=None
+    count=0
+    first=0
+    last=None
+    t=0
+    try:
+        proc=await asyncio.create_subprocess_exec("ffmpeg","-nostdin","-loglevel","error","-i",job["source"],"-an","-sn","-vf","fps=1,crop=trunc(iw*0.32/2)*2:trunc(ih*0.16/2)*2:0:0,scale=640:-2,format=gray","-c:v","mjpeg","-q:v","3","-threads","2","-f","image2pipe","pipe:1",stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
+        buf=bytearray()
+        while True:
+            chunk=await asyncio.wait_for(proc.stdout.read(65536),90)
+            if not chunk: break
+            buf.extend(chunk)
+            while True:
+                a=buf.find(b"\xff\xd8")
+                b=buf.find(b"\xff\xd9",a+2) if a>=0 else -1
+                if b<0: break
+                frame=bytes(buf[a:b+2])
+                del buf[:b+2]
+                if frame!=last:
+                    ocr=await asyncio.create_subprocess_exec("tesseract","stdin","stdout","--psm","11","-c","tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-:",stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL,env={**__import__("os").environ,"OMP_THREAD_LIMIT":"1"})
+                    try:
+                        out,_=await asyncio.wait_for(ocr.communicate(frame),10)
+                    finally:
+                        if ocr.returncode is None:
+                            ocr.kill()
+                            await ocr.wait()
+                    raw=out.decode(errors="replace").upper()
+                    matches=re.findall(r"\bLIN\s*([0-9]{1,2})\b|\b([0-9]{1,2})\s*LIN\b",raw)
+                    score=int(matches[0][0] or matches[0][1]) if len(matches)==1 else None
+                    last=frame
+                if score is not None:
+                    if pending==score: count+=1
+                    else: pending,count,first=score,1,t
+                    if count==2:
+                        if baseline is None or score==0: baseline=score
+                        elif score==baseline+1:
+                            state["goals"].append({"time":max(0,first-1),"score":"LIN "+str(score)})
+                            baseline=score
+                else:
+                    pending,count=None,0
+                t+=1
+                state["seconds"]=t
+            if len(buf)>4*1024*1024: raise RuntimeError("Fotograma inválido")
+        await proc.wait()
+        if proc.returncode: raise RuntimeError("FFmpeg no pudo completar el análisis")
+        state["status"]="done"
+    except Exception as exc:
+        state.update(status="error",error=str(exc))
+    finally:
+        if proc and proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+
+@router.post("/analyze/{key}")
+async def start_analysis(key:str):
+    job=jobs.get(key,{})
+    if job.get("status")!="ready": raise HTTPException(404)
+    if job.get("analysis",{}).get("status")=="running": return job["analysis"]
+    if any(not task.done() for task in analysis_tasks.values()): raise HTTPException(429,"Otro análisis en curso")
+    job["analysis"]={"status":"running","seconds":0,"goals":[]}
+    analysis_tasks[key]=asyncio.create_task(background_scan(key))
+    return job["analysis"]
+
+@router.get("/analysis/{key}")
+async def get_analysis(key:str):
+    if key not in jobs: raise HTTPException(404)
+    return jobs[key].get("analysis",{"status":"idle","seconds":0,"goals":[]})
