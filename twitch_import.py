@@ -77,7 +77,8 @@ async def video(key: str):
     return FileResponse(root / (key+".mp4"), media_type="video/mp4")
 
 import math
-from fastapi.responses import Response
+from starlette.background import BackgroundTask
+from pydantic import Field
 class RenderRequest(BaseModel):
     start: float
     end: float
@@ -86,7 +87,7 @@ class RenderRequest(BaseModel):
     focus: float = 50
     focus_y: float = 50
     zoom: float = 1
-    points: list[list[float]] = []
+    points: list[list[float]] = Field(default_factory=list, max_length=100)
 
 render_lock = asyncio.Lock()
 
@@ -117,8 +118,8 @@ async def render_clip(key: str, body: RenderRequest):
                 if b>a:
                     e=f"if(lt(t,{b}),{u}+({v-u})*clip((t-{a})/{b-a},0,1),{e})"
             return f"clip(({e})*{dim}-{out}/2+{offset}*({dim}-{out}),0,{dim}-{out})"
-        x=expr(1,"iw","ow",.5-fx)
-        y=expr(2,"ih","oh",.5-fy)
+        x=expr(1,"iw","ow",fx-.5)
+        y=expr(2,"ih","oh",fy-.5)
     vf=f"crop=w='{cw}':h='{ch}':x='{x}':y='{y}',scale={w}:{h}:flags=lanczos,setsar=1"
     output=root/(secrets.token_hex(16)+".mp4")
     async with render_lock:
@@ -127,9 +128,10 @@ async def render_clip(key: str, body: RenderRequest):
             _,err=await asyncio.wait_for(proc.communicate(),600)
             if proc.returncode:
                 raise HTTPException(500,"No se pudo renderizar el clip")
-            return Response(output.read_bytes(),media_type="video/mp4")
-        finally:
+            return FileResponse(output, media_type="video/mp4", filename="clip.mp4", background=BackgroundTask(output.unlink, missing_ok=True))
+        except BaseException:
             if proc.returncode is None:
                 proc.kill()
                 await proc.wait()
             output.unlink(missing_ok=True)
+            raise
