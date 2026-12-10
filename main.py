@@ -202,6 +202,58 @@ def club_career():
 def external_history():
     return {'sources':[{'name':'SpotXI','edition':'FC27','scope':'Archived club-versus-club friendlies','verified_at':'2026-12-07','url':'https://spotxi.app/en/stats/clubs/src-ea-fc27-5360/los-intocables','matches':155,'wins':68,'draws':11,'losses':76,'goals_for':197,'goals_against':210,'players_seen':50,'players':[{'name':name,'matches':count} for name,count in [('ElliotFCB11',152),('Adrian_Diaz_14',148),('Mgmendez2121',147),('pensuku',136),('Kpi_ericrexYT',129),('itsloren29',115),('El-peke_jaky',88),('Brian_Laura',81),('Txom1n',74),('ismaelo0511',70),('SetsunaRulz',57),('Penpig33',55),('manuKING_xX0',48),('adryancito23',29),('lito_col',28),('JParrita90',22),('digitalfces_4',19),('NK-Xpo',18),('AdriiE30BMW',17),('mysxever',14),('EST_Cnavalon5',14),('davidojeda985',11),('ismael29608',9),('XToXiis_LokoX',9),('Jvsalagaray13',8),('alexinstic23',7),('AurelioGOAT8153',6),('Papitosabron_',5),('Kerko87',5),('chelu2004ct',5),('Seliche',4),('pedri_16_uri_6',4),('alexamaro98',4),('ikeeer101',4),('Legendary_JCT',4),('Esca_10_',3),('Cristrex97',3),('alvarodane',3),('peluqui1998',3),('LuisMeyi35',3),('xXVitinho19Xx',2),('Josss2333',2),('Misso1ium',2),('Arkano44',2),('ECLIPSE-Vll',2),('Vito_wp-',2),('brayan200021',1),('Kingdogbia96',1)]]}]}
 
+
+# Private live graphics channels: independent read and control capabilities.
+from pydantic import BaseModel, Field
+from fastapi import Response
+from hashlib import sha256
+import time
+
+class LiveScene(BaseModel):
+    kind: str
+    name: str = Field(default='', max_length=160)
+    rival: str = Field(default='', max_length=100)
+    score: str = Field(default='0 – 0', max_length=30)
+
+def live_db(db):
+    db.execute('CREATE TABLE IF NOT EXISTS live_channels (channel TEXT PRIMARY KEY, control_hash TEXT NOT NULL, payload TEXT NOT NULL, updated_at TEXT NOT NULL)')
+
+@app.post('/api/live/pair')
+def live_pair(response: Response):
+    from admin_panel import conn
+    channel, control = secrets.token_urlsafe(24), secrets.token_urlsafe(32)
+    with conn() as db:
+        live_db(db)
+        db.execute('INSERT INTO live_channels VALUES (?,?,?,?)', (channel,sha256(control.encode()).hexdigest(),json.dumps({'kind':'hide','stamp':0}),datetime.now(timezone.utc).isoformat()))
+    response.headers['Cache-Control']='no-store'
+    return {'channel':channel,'control':control}
+
+@app.get('/api/live/{channel}')
+def live_read(channel: str, response: Response):
+    from admin_panel import conn
+    response.headers['Cache-Control']='no-store'
+    with conn() as db:
+        live_db(db)
+        row=db.execute('SELECT payload FROM live_channels WHERE channel=?',(channel,)).fetchone()
+    if not row: raise HTTPException(404,'Canal desconocido')
+    return json.loads(row[0])
+
+@app.post('/api/live/{channel}')
+def live_write(channel: str, scene: LiveScene, authorization: str | None = Header(default=None)):
+    from admin_panel import conn
+    if scene.kind not in {'hide','goal','mvp','replay','crest','next','score','break','standings','stats','lineup'}:
+        raise HTTPException(422,'Gráfico desconocido')
+    with conn() as db:
+        live_db(db)
+        row=db.execute('SELECT control_hash FROM live_channels WHERE channel=?',(channel,)).fetchone()
+        token=(authorization or '').removeprefix('Bearer ')
+        if not row or not secrets.compare_digest(row[0],sha256(token.encode()).hexdigest()):
+            raise HTTPException(403,'Control no autorizado')
+        payload={**scene.model_dump(),'stamp':int(time.time()*1000)}
+        db.execute('UPDATE live_channels SET payload=?,updated_at=? WHERE channel=?',(json.dumps(payload),datetime.now(timezone.utc).isoformat(),channel))
+    return payload
+
+
 DIST = ROOT / 'dist'
 if DIST.exists():
     @app.get('/assets/{asset:path}')
