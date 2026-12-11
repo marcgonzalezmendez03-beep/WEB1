@@ -1,25 +1,25 @@
 {
   "source_url": "https://virtualprogaming.com/league/quinta-division-c",
-  "verified_at": "2026-12-10T23:00:01.883460+00:00",
+  "verified_at": "2026-12-11T15:19:58.359136+00:00",
   "matches": [],
   "standings": [
     {
       "position": "1",
+      "team": "GOLL DAMM",
+      "played": "34",
+      "won": "—",
+      "drawn": "—",
+      "lost": "—",
+      "points": "86"
+    },
+    {
+      "position": "2",
       "team": "PULCHRA CLUB",
       "played": "34",
       "won": "—",
       "drawn": "—",
       "lost": "—",
       "points": "83"
-    },
-    {
-      "position": "2",
-      "team": "GOLL DAMM",
-      "played": "34",
-      "won": "—",
-      "drawn": "—",
-      "lost": "—",
-      "points": "77"
     },
     {
       "position": "3",
@@ -46,7 +46,7 @@
       "won": "—",
       "drawn": "—",
       "lost": "—",
-      "points": "72"
+      "points": "69"
     },
     {
       "position": "6",
@@ -78,11 +78,11 @@
     {
       "position": "9",
       "team": "LOS INTOCABLES",
-      "played": "33",
+      "played": "35",
       "won": "—",
       "drawn": "—",
       "lost": "—",
-      "points": "50"
+      "points": "53"
     },
     {
       "position": "10",
@@ -105,7 +105,7 @@
     {
       "position": "12",
       "team": "ZENITHF FC",
-      "played": "33",
+      "played": "34",
       "won": "—",
       "drawn": "—",
       "lost": "—",
@@ -123,7 +123,7 @@
     {
       "position": "14",
       "team": "MACAW ESPORTS",
-      "played": "32",
+      "played": "33",
       "won": "—",
       "drawn": "—",
       "lost": "—",
@@ -159,7 +159,7 @@
     {
       "position": "18",
       "team": "TREQUARTISTA",
-      "played": "33",
+      "played": "34",
       "won": "—",
       "drawn": "—",
       "lost": "—",
@@ -168,7 +168,7 @@
     {
       "position": "19",
       "team": "CADIZ ACADEMY",
-      "played": "30",
+      "played": "31",
       "won": "—",
       "drawn": "—",
       "lost": "—",
