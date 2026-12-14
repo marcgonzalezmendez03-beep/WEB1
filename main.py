@@ -30,6 +30,8 @@ async def lifespan(app):
     match_task = asyncio.create_task(periodic_matches())
     career_task = asyncio.create_task(periodic_career())
     captain_task = asyncio.create_task(captain_periodic())
+    from club_social import periodic as social_periodic
+    social_task = asyncio.create_task(social_periodic())
     try:
         yield
     finally:
@@ -37,7 +39,8 @@ async def lifespan(app):
         match_task.cancel()
         career_task.cancel()
         captain_task.cancel()
-        await asyncio.gather(task, match_task, career_task, captain_task, return_exceptions=True)
+        social_task.cancel()
+        await asyncio.gather(task, match_task, career_task, captain_task, social_task, return_exceptions=True)
 
 app = FastAPI(title="Los Intocables FC 27", lifespan=lifespan)
 from twitch_import import router as twitch_router
