@@ -42,7 +42,11 @@ class Connection:
         if "INSERT OR REPLACE INTO captain_reports" in query:
             query = query.replace("INSERT OR REPLACE INTO", "INSERT INTO") + " ON CONFLICT(tid,cup,r,i,side) DO UPDATE SET ga=excluded.ga,gb=excluded.gb"
         try:
-            return self.raw.execute(query, params)
+            # A nested transaction creates a savepoint so a handled constraint
+            # violation does not poison the caller's outer transaction.
+            with self.raw.transaction():
+                cursor = self.raw.execute(query, params)
+            return cursor
         except psycopg.IntegrityError as exc:
             raise sqlite3.IntegrityError(str(exc)) from exc
     def executemany(self, query, params):
