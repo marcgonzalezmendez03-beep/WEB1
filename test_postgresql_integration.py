@@ -57,3 +57,18 @@ async def tournament_lifecycle():
     print("Tournament lifecycle persisted across independent connections")
 
 asyncio.run(tournament_lifecycle())
+
+# Regression: a caught integrity error must not abort the outer transaction.
+import sqlite3
+with conn() as c:
+    c.execute("CREATE TEMP TABLE savepoint_regression (id INTEGER PRIMARY KEY)")
+    c.execute("INSERT INTO savepoint_regression VALUES (?)", (1,))
+    try:
+        c.execute("INSERT INTO savepoint_regression VALUES (?)", (1,))
+    except sqlite3.IntegrityError:
+        pass
+    else:
+        raise AssertionError("Expected duplicate key error")
+    c.execute("INSERT INTO savepoint_regression VALUES (?)", (2,))
+    assert c.execute("SELECT count(*) FROM savepoint_regression").fetchone()[0] == 2
+print("Savepoint recovery passed")
