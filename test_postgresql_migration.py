@@ -23,3 +23,25 @@ with tempfile.TemporaryDirectory() as d:
         assert c.execute("SELECT id FROM lightning_tournaments ORDER BY rowid DESC").fetchone()[0] == 'two'
         assert c.execute("SELECT count(*) FROM users").fetchone()[0] == 1
 print("PostgreSQL migration smoke test passed")
+
+# Production must fail closed, without creating a local SQLite database.
+from unittest.mock import patch
+with tempfile.TemporaryDirectory() as d:
+    local = Path(d) / "must-not-exist.sqlite3"
+    with patch.dict(os.environ, {"REQUIRE_POSTGRES": "1", "DATABASE_URL": ""}):
+        try:
+            database.connect(str(local))
+        except RuntimeError as exc:
+            assert "DATABASE_URL" in str(exc)
+        else:
+            raise AssertionError("Production accepted missing DATABASE_URL")
+    assert not local.exists()
+    with patch.dict(os.environ, {"REQUIRE_POSTGRES": "1", "DATABASE_URL": "invalid-postgres-dsn"}):
+        try:
+            database.connect(str(local))
+        except psycopg.Error:
+            pass
+        else:
+            raise AssertionError("Invalid PostgreSQL DSN accepted")
+    assert not local.exists()
+print("Production fail-closed regression checks passed")
