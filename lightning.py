@@ -84,10 +84,21 @@ def cup_sizes(n,k):
     if k not in (1,2,3) or n<2*k: raise ValueError("No hay suficientes equipos para el formato elegido.")
     return [n//k+int(i<n%k) for i in range(k)]
 
+def group_tables(t):
+    rows = standings(t)
+    return [[x for x in rows if x["team"] in group] for group in t["groups"]]
+
 def qualify(t):
     if t["cups"] or any(m["score"] is None for day in t["league"] for m in day): return
     ordered=[x["team"] for x in standings(t)]
     start=datetime.fromisoformat(t["date"]+"T"+t["start"])+timedelta(minutes=3*t["interval"])
+    if t.get("groups"):
+        a,b = group_tables(t)
+        teams = [a[0]["team"], b[1]["team"], b[0]["team"], a[1]["team"]]
+        rounds = [[match(teams[0],teams[1],start),match(teams[2],teams[3],start)],
+                  [match(None,None,start+timedelta(minutes=t["interval"]))]]
+        t["cups"].append(dict(name="GRUPOS · Eliminatorias",teams=teams,rounds=rounds))
+        return
     offset=0
     for name,n in zip(CUPS,t["sizes"]):
         teams=ordered[offset:offset+n];offset+=n
@@ -121,7 +132,7 @@ def round_name(n):
 @router.get("/api/relampagos")
 def public_tournaments():
     from fastapi.responses import JSONResponse
-    return JSONResponse({"tournaments":[dict(t,standings=standings(t)) if "league" in t else t for t in get_all()]}, headers={"Cache-Control":"no-store, max-age=0"})
+    return JSONResponse({"tournaments":[dict(t,standings=standings(t),group_standings=group_tables(t) if t.get("groups") else None) if "league" in t else t for t in get_all()]}, headers={"Cache-Control":"no-store, max-age=0"})
 
 def fixture(t,m,r,i,cup):
     text='<div class="admin-match"><div><strong>'+esc(m["a"] or "Pendiente")+' — '+esc(m["b"] or ("Pase directo" if m["bye"] else "Pendiente"))+'</strong><small>'+esc(m["time"].replace("T"," "))+'</small></div>'
@@ -138,7 +149,7 @@ def fixture(t,m,r,i,cup):
 @router.get("/admin/relampagos",response_class=HTMLResponse)
 def admin_tournaments(req:Request):
     guard(req)
-    parts=['<p><a href="/admin">← Panel de control</a></p><h1>Relámpagos</h1><p>Organización y resultados · Clubes Pro</p><article><h2>Nuevo torneo</h2><p>Pega nombres o una lista de WhatsApp. Se buscarán coincidencias exactas en EA; las ambiguas se podrán vincular desde Capitanes. Se descartan los teléfonos. Se crean relámpagos del tamaño elegido en el orden de la lista: Gold, Bronze y Silver. Cada equipo juega tres jornadas antes de las eliminatorias.</p><form method="post" action="/admin/relampagos/create"><label>Nombre <input name="name" value="Relámpago" maxlength="100" required></label><label>Fecha <input type="date" name="date" required></label><label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label><label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required style="width:80px"></label><label>Margen <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label><label>Equipos por torneo <input type="number" name="group_size" min="4" max="128" step="2" placeholder="Automático"></label><label>Formato <select name="format"><option value="1">Champions League</option><option value="2">Champions + Europa League</option><option value="3" selected>Champions + Europa + Conference</option></select></label><textarea name="raw" maxlength="50000" style="width:100%;min-height:180px" placeholder="Pega aquí el mensaje con los equipos…" required></textarea><p id="import-info" style="width:100%;color:#e8c479"></p><button>Importar y generar liguilla</button></form></article>']
+    parts=['<p><a href="/admin">← Panel de control</a></p><h1>Relámpagos</h1><p>Organización y resultados · Clubes Pro</p><article><h2>Nuevo torneo</h2><p>Pega nombres o una lista de WhatsApp. Se buscarán coincidencias exactas en EA; las ambiguas se podrán vincular desde Capitanes. Se descartan los teléfonos. Se crean relámpagos del tamaño elegido en el orden de la lista: Gold, Bronze y Silver. Cada equipo juega tres jornadas antes de las eliminatorias.</p><form method="post" action="/admin/relampagos/create"><label>Nombre <input name="name" value="Relámpago" maxlength="100" required></label><label>Fecha <input type="date" name="date" required></label><label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label><label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required style="width:80px"></label><label>Margen <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label><label>Equipos por torneo <input type="number" name="group_size" min="4" max="128" step="2" placeholder="Automático"></label><label>Formato <select name="format"><option value="groups">GRUPOS (8 equipos)</option><option value="1">Champions League</option><option value="2">Champions + Europa League</option><option value="3" selected>Champions + Europa + Conference</option></select></label><textarea name="raw" maxlength="50000" style="width:100%;min-height:180px" placeholder="Pega aquí el mensaje con los equipos…" required></textarea><p id="import-info" style="width:100%;color:#e8c479"></p><button>Importar y generar liguilla</button></form></article>']
     for t in get_all():
         parts.append('<details class="admin-fold"><summary><div><strong>'+esc(t["name"])+'</strong><small>'+esc(t["date"])+' · '+str(len(t["teams"]))+' equipos</small></div></summary><div class="admin-fold-body">')
         if "league" in t:
@@ -148,9 +159,12 @@ def admin_tournaments(req:Request):
                 parts.extend(fixture(t,m,r,i,-1) for i,m in enumerate(day))
                 parts.append('</div></details>')
             parts.append('<details class="admin-fold"><summary><strong>Clasificación general</strong></summary><div class="admin-fold-body" style="overflow:auto"><table style="width:100%;text-align:left"><thead><tr><th>POS</th><th>Equipo</th><th>PJ</th><th>DG</th><th>PTS</th><th>Destino</th></tr></thead><tbody>')
-            for i,x in enumerate(standings(t)):
-                cup=next((CUPS[j] for j in range(len(t["sizes"])) if i<sum(t["sizes"][:j+1])),"")
-                parts.append('<tr><td>'+str(i+1)+'</td><td>'+esc(x["team"])+'</td><td>'+str(x["pj"])+'</td><td>'+str(x["dg"])+'</td><td>'+str(x["pts"])+'</td><td>'+esc(cup)+'</td></tr>')
+            tables=group_tables(t) if t.get("groups") else [standings(t)]
+            for gi,table in enumerate(tables):
+                if t.get("groups"): parts.append('<tr><th colspan="6">Grupo '+chr(65+gi)+'</th></tr>')
+                for i,x in enumerate(table):
+                    cup=("Semifinal" if i<2 else "Eliminado") if t.get("groups") else next((CUPS[j] for j in range(len(t["sizes"])) if i<sum(t["sizes"][:j+1])),"")
+                    parts.append('<tr><td>'+str(i+1)+'</td><td>'+esc(x["team"])+'</td><td>'+str(x["pj"])+'</td><td>'+str(x["dg"])+'</td><td>'+str(x["pts"])+'</td><td>'+esc(cup)+'</td></tr>')
             parts.append('</tbody></table><p>Desempate: puntos, diferencia de goles, goles a favor, victorias y sorteo inicial.</p></div></details>')
             cups=t["cups"]
             if not cups:parts.append('<p>Las eliminatorias se generarán al completar todos los partidos de liga.</p>')
@@ -191,13 +205,22 @@ async def create_tournament(req:Request):
         if close>start: raise ValueError("El cierre no puede ser posterior al inicio.")
         interval=int(f["interval"])
         if not 10<=interval<=120: raise ValueError("Intervalo inválido.")
-        groups=split_groups(teams,int(f.get("group_size") or len(teams)))
+        group_mode=f.get("format")=="groups"
+        if group_mode and len(teams)!=8: raise ValueError("GRUPOS requiere exactamente 8 equipos.")
+        groups=split_groups(teams,8 if group_mode else int(f.get("group_size") or len(teams)))
         batch=secrets.token_hex(8)
         tournaments=[]
         for i,group in enumerate(groups):
             tier=["Gold","Bronze","Silver"][i%3]
             seed=list(group);secrets.SystemRandom().shuffle(seed)
-            tournaments.append(dict(id=secrets.token_hex(8),batch=batch,group_number=i+1,tier=tier,name=f"{name} {i+1} — {tier}",date=f["date"],start=f["start"],close=f["close"],teams=group,league=league_schedule(group,start,interval),cups=[],sizes=cup_sizes(len(group),int(f.get("format","3"))),seed=seed,interval=interval,margin=10 if f.get("margin")=="10" else 7))
+            tournaments.append(dict(id=secrets.token_hex(8),batch=batch,group_number=i+1,tier=tier,name=f"{name} {i+1} — {tier}",date=f["date"],start=f["start"],close=f["close"],teams=group,league=league_schedule(group,start,interval),cups=[],sizes=[4] if group_mode else cup_sizes(len(group),int(f.get("format","3"))),seed=seed,interval=interval,margin=10 if f.get("margin")=="10" else 7))
+            if group_mode:
+                t=tournaments[-1]
+                t["groups"]=[seed[:4],seed[4:]]
+                t["format"]="groups"
+                t["name"]=name+" — GRUPOS"
+                a,b=[league_schedule(g,start,interval) for g in t["groups"]]
+                t["league"]=[x+y for x,y in zip(a,b)]
     except (ValueError,KeyError) as e:
         return fail(str(e))
     from captains import db as links_db, search
