@@ -169,18 +169,23 @@ def sync_once():
             if m["score"] is not None or not m["a"] or not m["b"]:continue
             when=datetime.fromisoformat(m["time"]).replace(tzinfo=TZ)
             margin=min(10,max(7,int(snapshot.get("margin",7))))
-            if not when-timedelta(minutes=margin)<=now<=when+timedelta(minutes=margin+26):continue
+            if not when-timedelta(minutes=margin)<=now<=when+timedelta(hours=3):continue
             a,b=links.get(m["a"]),links.get(m["b"])
             if not a or not b:continue
             if a not in cache:
                 try:cache[a]=ea("clubs/matches",{"clubIds":a,"matchType":"friendlyMatch"})
-                except Exception:cache[a]=[]
+                except Exception:
+                    import logging
+                    logging.getLogger(__name__).exception("EA tournament match lookup failed for club %s",a)
+                    cache[a]=[]
             matches=candidates(cache[a],a,b,when,margin)
             if len(matches)!=1:continue
             mid,score=matches[0]
             with closing(db()) as c,c:
                 c.execute("BEGIN IMMEDIATE")
-                t=json.loads(c.execute("SELECT payload FROM lightning_tournaments WHERE id=?",(snapshot["id"],)).fetchone()[0])
+                row=c.execute("SELECT payload FROM lightning_tournaments WHERE id=?",(snapshot["id"],)).fetchone()
+                if not row:continue
+                t=json.loads(row[0])
                 target=next((x for x in fixtures(t) if x["a"]==m["a"] and x["b"]==m["b"] and x["time"]==m["time"]),None)
                 if not target or target["score"] is not None:continue
                 if any(target is x for cup in t["cups"] for day in cup["rounds"] for x in day) and score[0]==score[1]:continue
