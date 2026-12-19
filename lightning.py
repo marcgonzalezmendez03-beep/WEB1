@@ -30,10 +30,12 @@ def parse_teams(raw):
 def match(a,b,when,bye=False):
     return dict(a=a,b=b,score=None,winner=a if bye else None,bye=bye,time=when.isoformat(timespec="minutes"))
 
-def split_groups(teams):
-    if not teams or len(teams)%12:
-        raise ValueError("Introduce un múltiplo de 12 equipos únicos. No se descarta ningún equipo.")
-    return [teams[i:i+12] for i in range(0,len(teams),12)]
+def split_groups(teams, size=12):
+    if not 4<=size<=128 or size%2:
+        raise ValueError("El tamaño debe ser par, entre 4 y 128 equipos.")
+    if not teams or len(teams)%size:
+        raise ValueError(f"Introduce un múltiplo de {size} equipos únicos. No se descarta ningún equipo.")
+    return [teams[i:i+size] for i in range(0,len(teams),size)]
 
 def league_schedule(teams,start,interval):
     if not 4<=len(teams)<=128 or len(teams)%2:
@@ -132,7 +134,7 @@ def fixture(t,m,r,i,cup):
 @router.get("/admin/relampagos",response_class=HTMLResponse)
 def admin_tournaments(req:Request):
     guard(req)
-    parts=['<p><a href="/admin">← Panel de control</a></p><h1>Relámpagos</h1><p>Organización y resultados · Clubes Pro</p><article><h2>Nuevo torneo</h2><p>Importa la lista numerada. Se descartan los teléfonos. Se crean relámpagos independientes de 12 equipos en el orden de la lista: Gold, Bronze y Silver. Cada equipo juega tres jornadas antes de las eliminatorias.</p><form method="post" action="/admin/relampagos/create"><label>Nombre <input name="name" value="Relámpago" maxlength="100" required></label><label>Fecha <input type="date" name="date" required></label><label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label><label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required style="width:80px"></label><label>Margen <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label><label>Formato <select name="format"><option value="1">Champions League</option><option value="2">Champions + Europa League</option><option value="3" selected>Champions + Europa + Conference</option></select></label><textarea name="raw" maxlength="50000" style="width:100%;min-height:180px" placeholder="Pega aquí el mensaje con los equipos…" required></textarea><p id="import-info" style="width:100%;color:#e8c479"></p><button>Importar y generar liguilla</button></form></article>']
+    parts=['<p><a href="/admin">← Panel de control</a></p><h1>Relámpagos</h1><p>Organización y resultados · Clubes Pro</p><article><h2>Nuevo torneo</h2><p>Importa la lista numerada. Se descartan los teléfonos. Se crean relámpagos del tamaño elegido en el orden de la lista: Gold, Bronze y Silver. Cada equipo juega tres jornadas antes de las eliminatorias.</p><form method="post" action="/admin/relampagos/create"><label>Nombre <input name="name" value="Relámpago" maxlength="100" required></label><label>Fecha <input type="date" name="date" required></label><label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label><label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required style="width:80px"></label><label>Margen <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label><label>Equipos por torneo <input type="number" name="group_size" min="4" max="128" step="2" value="12" required></label><label>Formato <select name="format"><option value="1">Champions League</option><option value="2">Champions + Europa League</option><option value="3" selected>Champions + Europa + Conference</option></select></label><textarea name="raw" maxlength="50000" style="width:100%;min-height:180px" placeholder="Pega aquí el mensaje con los equipos…" required></textarea><p id="import-info" style="width:100%;color:#e8c479"></p><button>Importar y generar liguilla</button></form></article>']
     for t in get_all():
         parts.append('<details class="admin-fold"><summary><div><strong>'+esc(t["name"])+'</strong><small>'+esc(t["date"])+' · '+str(len(t["teams"]))+' equipos</small></div></summary><div class="admin-fold-body">')
         if "league" in t:
@@ -159,7 +161,7 @@ def admin_tournaments(req:Request):
             parts.append('</div></details>')
         parts.append('</div></details>')
     parts.append(r"""<script>
-    (()=>{const f=document.querySelector('form[action="/admin/relampagos/create"]'),raw=f.elements.raw,info=document.getElementById('import-info');function update(){const v=raw.value,date=v.match(/(?:^|[^\d])(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})(?!\d)/m);if(date)f.elements.date.value=date[3]+'-'+date[2].padStart(2,'0')+'-'+date[1].padStart(2,'0');for(const line of v.split(/\r?\n/)){const m=line.match(/(?:^|[^\d])([01]?\d|2[0-3]):([0-5]\d)(?!\d)/);if(!m)continue;const time=m[1].padStart(2,'0')+':'+m[2];if(/cierr|cerr|inscripci/i.test(line))f.elements.close.value=time;else if(/inicio|hora|⏰|🕙/i.test(line))f.elements.start.value=time;}const n=v.split(/\r?\n/).filter(l=>/^\s*\d{1,3}\s*[-–—.):]\s*.*[\p{L}]/u.test(l)).length;info.textContent=n+' entradas detectadas · '+(n%12?'Faltan '+(12-n%12)+' equipos para completar el último grupo.':(n/12)+' relámpagos de 12 equipos.');}raw.addEventListener('input',update);})();
+    (()=>{const f=document.querySelector('form[action="/admin/relampagos/create"]'),raw=f.elements.raw,info=document.getElementById('import-info');function update(){const v=raw.value,date=v.match(/(?:^|[^\d])(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})(?!\d)/m);if(date)f.elements.date.value=date[3]+'-'+date[2].padStart(2,'0')+'-'+date[1].padStart(2,'0');for(const line of v.split(/\r?\n/)){const m=line.match(/(?:^|[^\d])([01]?\d|2[0-3]):([0-5]\d)(?!\d)/);if(!m)continue;const time=m[1].padStart(2,'0')+':'+m[2];if(/cierr|cerr|inscripci/i.test(line))f.elements.close.value=time;else if(/inicio|hora|⏰|🕙/i.test(line))f.elements.start.value=time;}const n=v.split(/\r?\n/).filter(l=>/^\s*\d{1,3}\s*[-–—.):]\s*.*[\p{L}]/u.test(l)).length;const size=Number(f.elements.group_size.value);info.textContent=n+' entradas detectadas · '+(!Number.isInteger(size)||size<4||size>128||size%2?'Tamaño inválido.':n%size?'Faltan '+(size-n%size)+' equipos para completar el último grupo.':(n/size)+' relámpagos de '+size+' equipos.');}raw.addEventListener('input',update);f.elements.group_size.addEventListener('input',update);})();
     </script>""")
     return page("".join(parts))
 
@@ -185,13 +187,13 @@ async def create_tournament(req:Request):
         if close>start: raise ValueError("El cierre no puede ser posterior al inicio.")
         interval=int(f["interval"])
         if not 10<=interval<=120: raise ValueError("Intervalo inválido.")
-        groups=split_groups(teams)
+        groups=split_groups(teams,int(f.get("group_size","12")))
         batch=secrets.token_hex(8)
         tournaments=[]
         for i,group in enumerate(groups):
             tier=["Gold","Bronze","Silver"][i%3]
             seed=list(group);secrets.SystemRandom().shuffle(seed)
-            tournaments.append(dict(id=secrets.token_hex(8),batch=batch,group_number=i+1,tier=tier,name=f"{name} {i+1} — {tier}",date=f["date"],start=f["start"],close=f["close"],teams=group,league=league_schedule(group,start,interval),cups=[],sizes=cup_sizes(12,int(f.get("format","3"))),seed=seed,interval=interval,margin=10 if f.get("margin")=="10" else 7))
+            tournaments.append(dict(id=secrets.token_hex(8),batch=batch,group_number=i+1,tier=tier,name=f"{name} {i+1} — {tier}",date=f["date"],start=f["start"],close=f["close"],teams=group,league=league_schedule(group,start,interval),cups=[],sizes=cup_sizes(len(group),int(f.get("format","3"))),seed=seed,interval=interval,margin=10 if f.get("margin")=="10" else 7))
     except (ValueError,KeyError) as e:
         return fail(str(e))
     c=database()
