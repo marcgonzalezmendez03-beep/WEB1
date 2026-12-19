@@ -1,5 +1,7 @@
 """Torneos relámpago: importación de nombres, cuadro y resultados."""
 import html
+import asyncio
+import logging
 import json
 import re
 import secrets
@@ -15,11 +17,13 @@ PHONE = re.compile(r"(?<!\d)(?:\+34[\s.-]*)?[6789](?:[\s.-]*\d){8}(?!\d)")
 def parse_teams(raw):
     names, seen = [], set()
     for line in raw.splitlines():
-        # A numbered entry must have a separator; phone-only lines are ignored.
-        m = re.match(r"^\s*\d{1,3}\s*[-–—.)\:]\s*(.+)$", line)
-        if not m:
+        line = line.strip()
+        if not line or re.search(r"\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\b\d{1,2}:\d{2}\b", line):
             continue
-        name = PHONE.sub("", m.group(1).split("📲")[0]).strip(" \t|/–—-")
+        if line.startswith(("📲","☎","📞")):
+            continue
+        name = re.sub(r"^\s*(?:\d{1,3}\s*[-–—.):]|[•●*.-])\s*", "", line)
+        name = PHONE.sub("", name.split("📲")[0]).strip(" \t|/–—-")
         if not name or not any(c.isalpha() for c in name):
             continue
         key = unicodedata.normalize("NFKC", name).casefold()
@@ -134,7 +138,7 @@ def fixture(t,m,r,i,cup):
 @router.get("/admin/relampagos",response_class=HTMLResponse)
 def admin_tournaments(req:Request):
     guard(req)
-    parts=['<p><a href="/admin">← Panel de control</a></p><h1>Relámpagos</h1><p>Organización y resultados · Clubes Pro</p><article><h2>Nuevo torneo</h2><p>Importa la lista numerada. Se descartan los teléfonos. Se crean relámpagos del tamaño elegido en el orden de la lista: Gold, Bronze y Silver. Cada equipo juega tres jornadas antes de las eliminatorias.</p><form method="post" action="/admin/relampagos/create"><label>Nombre <input name="name" value="Relámpago" maxlength="100" required></label><label>Fecha <input type="date" name="date" required></label><label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label><label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required style="width:80px"></label><label>Margen <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label><label>Equipos por torneo <input type="number" name="group_size" min="4" max="128" step="2" value="12" required></label><label>Formato <select name="format"><option value="1">Champions League</option><option value="2">Champions + Europa League</option><option value="3" selected>Champions + Europa + Conference</option></select></label><textarea name="raw" maxlength="50000" style="width:100%;min-height:180px" placeholder="Pega aquí el mensaje con los equipos…" required></textarea><p id="import-info" style="width:100%;color:#e8c479"></p><button>Importar y generar liguilla</button></form></article>']
+    parts=['<p><a href="/admin">← Panel de control</a></p><h1>Relámpagos</h1><p>Organización y resultados · Clubes Pro</p><article><h2>Nuevo torneo</h2><p>Pega nombres o una lista de WhatsApp. Se buscarán coincidencias exactas en EA; las ambiguas se podrán vincular desde Capitanes. Se descartan los teléfonos. Se crean relámpagos del tamaño elegido en el orden de la lista: Gold, Bronze y Silver. Cada equipo juega tres jornadas antes de las eliminatorias.</p><form method="post" action="/admin/relampagos/create"><label>Nombre <input name="name" value="Relámpago" maxlength="100" required></label><label>Fecha <input type="date" name="date" required></label><label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label><label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required style="width:80px"></label><label>Margen <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label><label>Equipos por torneo <input type="number" name="group_size" min="4" max="128" step="2" placeholder="Automático"></label><label>Formato <select name="format"><option value="1">Champions League</option><option value="2">Champions + Europa League</option><option value="3" selected>Champions + Europa + Conference</option></select></label><textarea name="raw" maxlength="50000" style="width:100%;min-height:180px" placeholder="Pega aquí el mensaje con los equipos…" required></textarea><p id="import-info" style="width:100%;color:#e8c479"></p><button>Importar y generar liguilla</button></form></article>']
     for t in get_all():
         parts.append('<details class="admin-fold"><summary><div><strong>'+esc(t["name"])+'</strong><small>'+esc(t["date"])+' · '+str(len(t["teams"]))+' equipos</small></div></summary><div class="admin-fold-body">')
         if "league" in t:
@@ -161,7 +165,7 @@ def admin_tournaments(req:Request):
             parts.append('</div></details>')
         parts.append('</div></details>')
     parts.append(r"""<script>
-    (()=>{const f=document.querySelector('form[action="/admin/relampagos/create"]'),raw=f.elements.raw,info=document.getElementById('import-info');function update(){const v=raw.value,date=v.match(/(?:^|[^\d])(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})(?!\d)/m);if(date)f.elements.date.value=date[3]+'-'+date[2].padStart(2,'0')+'-'+date[1].padStart(2,'0');for(const line of v.split(/\r?\n/)){const m=line.match(/(?:^|[^\d])([01]?\d|2[0-3]):([0-5]\d)(?!\d)/);if(!m)continue;const time=m[1].padStart(2,'0')+':'+m[2];if(/cierr|cerr|inscripci/i.test(line))f.elements.close.value=time;else if(/inicio|hora|⏰|🕙/i.test(line))f.elements.start.value=time;}const n=v.split(/\r?\n/).filter(l=>/^\s*\d{1,3}\s*[-–—.):]\s*.*[\p{L}]/u.test(l)).length;const size=Number(f.elements.group_size.value);info.textContent=n+' entradas detectadas · '+(!Number.isInteger(size)||size<4||size>128||size%2?'Tamaño inválido.':n%size?'Faltan '+(size-n%size)+' equipos para completar el último grupo.':(n/size)+' relámpagos de '+size+' equipos.');}raw.addEventListener('input',update);f.elements.group_size.addEventListener('input',update);})();
+    (()=>{const f=document.querySelector('form[action="/admin/relampagos/create"]'),raw=f.elements.raw,info=document.getElementById('import-info');function update(){const v=raw.value,date=v.match(/(?:^|[^\d])(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})(?!\d)/m);if(date)f.elements.date.value=date[3]+'-'+date[2].padStart(2,'0')+'-'+date[1].padStart(2,'0');for(const line of v.split(/\r?\n/)){const m=line.match(/(?:^|[^\d])([01]?\d|2[0-3]):([0-5]\d)(?!\d)/);if(!m)continue;const time=m[1].padStart(2,'0')+':'+m[2];if(/cierr|cerr|inscripci/i.test(line))f.elements.close.value=time;else if(/inicio|hora|⏰|🕙|🕒/i.test(line))f.elements.start.value=time;}const names=v.split(/\r?\n/).map(l=>l.trim()).filter(l=>!/^([📲☎📞])/u.test(l)&&!/\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}|\b\d{1,2}:\d{2}\b/.test(l)).map(l=>l.replace(/^\s*(?:\d{1,3}\s*[-–—.):]|[•●*.-])\s*/,"").split("📲")[0].replace(/(?:\+34[\s.-]*)?[6789](?:[\s.-]*\d){8}/g,"").trim()).filter(l=>/\p{L}/u.test(l));const n=new Set(names.map(l=>l.normalize("NFKC").toLowerCase())).size;const size=Number(f.elements.group_size.value||n);info.textContent=n+' entradas detectadas · '+(!Number.isInteger(size)||size<4||size>128||size%2?'Tamaño inválido.':n%size?'Faltan '+(size-n%size)+' equipos para completar el último grupo.':(n/size)+' relámpagos de '+size+' equipos.');}raw.addEventListener('input',update);f.elements.group_size.addEventListener('input',update);})();
     </script>""")
     return page("".join(parts))
 
@@ -187,7 +191,7 @@ async def create_tournament(req:Request):
         if close>start: raise ValueError("El cierre no puede ser posterior al inicio.")
         interval=int(f["interval"])
         if not 10<=interval<=120: raise ValueError("Intervalo inválido.")
-        groups=split_groups(teams,int(f.get("group_size","12")))
+        groups=split_groups(teams,int(f.get("group_size") or len(teams)))
         batch=secrets.token_hex(8)
         tournaments=[]
         for i,group in enumerate(groups):
@@ -196,9 +200,28 @@ async def create_tournament(req:Request):
             tournaments.append(dict(id=secrets.token_hex(8),batch=batch,group_number=i+1,tier=tier,name=f"{name} {i+1} — {tier}",date=f["date"],start=f["start"],close=f["close"],teams=group,league=league_schedule(group,start,interval),cups=[],sizes=cup_sizes(len(group),int(f.get("format","3"))),seed=seed,interval=interval,margin=10 if f.get("margin")=="10" else 7))
     except (ValueError,KeyError) as e:
         return fail(str(e))
-    c=database()
+    from captains import db as links_db, search
+    def resolve():
+        found = {}
+        for team in teams:
+            try:
+                norm = lambda x: unicodedata.normalize("NFKC", x).casefold().strip()
+                exact = {cid for cid, official in search(team) if norm(official) == norm(team)}
+                if len(exact) == 1:
+                    found[team] = exact.pop()
+            except Exception:
+                logging.getLogger(__name__).exception("EA lookup failed for %s", team)
+        return found
+    found = await asyncio.to_thread(resolve)
+    c=links_db()
     try:
-        with c: c.executemany("INSERT INTO lightning_tournaments VALUES(?,?)",[(t["id"],json.dumps(t,ensure_ascii=False)) for t in reversed(tournaments)])
+        with c:
+            c.executemany("INSERT INTO lightning_tournaments VALUES(?,?)",[(t["id"],json.dumps(t,ensure_ascii=False)) for t in reversed(tournaments)])
+            for t in tournaments:
+                for team in t["teams"]:
+                    cid = found.get(team)
+                    if cid and sum(found.get(other) == cid for other in t["teams"]) == 1:
+                        c.execute("INSERT INTO tournament_links(tournament,team,club_id) VALUES(?,?,?)",(t["id"],team,cid))
     finally: c.close()
     return RedirectResponse("/admin/relampagos",303)
 
