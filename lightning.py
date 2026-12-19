@@ -1,5 +1,7 @@
 """Torneos relámpago: importación de nombres, cuadro y resultados."""
 import html
+import hashlib
+import copy
 import asyncio
 import logging
 import json
@@ -144,6 +146,28 @@ def team_label(t,name):
     if not cid: return esc(name)+' <span style="color:#aaa;font-size:11px">EA pendiente</span>'
     return esc(name)+' <span title="Club vinculado a EA · ID '+esc(cid)+'" style="color:#75d99b;font-size:11px">✓ EA</span>'
 
+def result_version(m):
+    # Prevent a stale admin form from silently overwriting a newer correction.
+    return hashlib.sha256(json.dumps(m, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+def edit_result_form(t,m,r,i,cup):
+    score=m["score"]
+    if score is None or not m["a"] or not m["b"] or m.get("bye"):
+        return ""
+    fields={"id":t["id"],"cup":cup,"round":r,"match":i,"version":result_version(m)}
+    text='<details style="grid-column:1/-1"><summary style="cursor:pointer;color:#e8c479;font-weight:750">Editar resultado</summary><form method="post" action="/admin/relampagos/result" style="justify-content:flex-start;margin-top:8px" onsubmit="return confirm(&quot;¿Guardar la corrección de este partido?&quot;)">'
+    for name,value in fields.items():
+        text+='<input type="hidden" name="'+esc(name)+'" value="'+esc(value)+'">'
+    for side,team,goals in (("a",m["a"],score[0]),("b",m["b"],score[1])):
+        text+='<label>'+esc(team)+' <input name="'+side+'" type="number" min="0" max="99" required value="'+str(goals)+'" style="width:76px"></label>'
+    if cup!=-1:
+        text+='<label>Ganador si empatan <select name="tie"><option value="">Desempate</option>'
+        for side in ("a","b"):
+            selected=' selected' if m.get("winner")==m[side] else ''
+            text+='<option value="'+side+'"'+selected+'>'+esc(m[side])+'</option>'
+        text+='</select></label>'
+    return text+'<button>Guardar corrección</button></form></details>'
+
 def fixture(t,m,r,i,cup):
     text='<div class="admin-match"><div><strong>'+team_label(t,m["a"])+' — '+(team_label(t,m["b"]) if m["b"] else esc("Pase directo" if m["bye"] else "Pendiente"))+'</strong><small>'+esc(m["time"].replace("T"," "))+'</small></div>'
     if m["score"] is None and m["a"] and m["b"]:
@@ -152,6 +176,7 @@ def fixture(t,m,r,i,cup):
     if score is not None:
         text+='<b>'+str(score[0])+' : '+str(score[1])+'</b><small>'+('Verificado por EA' if m.get('source')=='EA' else 'Manual')+'</small>'
         if m["winner"]:text+='<small>Clasifica: '+esc(m["winner"])+'</small>'
+        text+=edit_result_form(t,m,r,i,cup)
     elif m["a"] and m["b"]:
         text+='<form method="post" action="/admin/relampagos/result"><input type="hidden" name="id" value="'+esc(t["id"])+'"><input type="hidden" name="cup" value="'+str(cup)+'"><input type="hidden" name="round" value="'+str(r)+'"><input type="hidden" name="match" value="'+str(i)+'"><input aria-label="Goles local" type="number" name="a" min="0" max="99" required style="width:65px"><input aria-label="Goles visitante" type="number" name="b" min="0" max="99" required style="width:65px">'
         if cup!=-1:text+='<select name="tie"><option value="">Desempate</option><option value="a">'+esc(m["a"])+'</option><option value="b">'+esc(m["b"])+'</option></select>'
@@ -288,6 +313,46 @@ async def create_tournament(req:Request):
     finally: c.close()
     return RedirectResponse("/admin/relampagos",303)
 
+def correct_result(t,rounds,m,cup,r,i,a,b,tie,c):
+    """Correct an existing result without resetting or replacing any played match."""
+    new_winner=None
+    if cup!=-1:
+        new_winner=m["a"] if a>b or (a==b and tie=="a") else m["b"]
+    if m["score"]==[a,b] and (cup==-1 or m["winner"]==new_winner):
+        return False
+
+    if cup==-1 and t.get("cups"):
+        # Check qualification in a private copy only. Never regenerate live cups.
+        preview=copy.deepcopy(t)
+        preview["league"][r][i]["score"]=[a,b]
+        preview["cups"]=[]
+        qualify(preview)
+        if [(x["name"],x["teams"]) for x in preview["cups"]] != [(x["name"],x["teams"]) for x in t["cups"]]:
+            raise ValueError("La corrección cambiaría los cruces ya publicados. No se ha modificado ningún resultado.")
+
+    if cup!=-1 and new_winner!=m["winner"] and r+1<len(rounds):
+        next_match=rounds[r+1][i//2]
+        # Never change an opponent in a match that could already be in progress.
+        now=datetime.now(ZoneInfo("Europe/Madrid"))
+        start=datetime.fromisoformat(next_match["time"])
+        if start.tzinfo is None:
+            start=start.replace(tzinfo=ZoneInfo("Europe/Madrid"))
+        reported=False
+        if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='captain_reports'").fetchone():
+            reported=bool(c.execute("SELECT 1 FROM captain_reports WHERE tid=? AND cup=? AND r=? AND i=? LIMIT 1",(t["id"],cup,r+1,i//2)).fetchone())
+        if next_match["score"] is not None or next_match["winner"] or reported or now>=start:
+            raise ValueError("El siguiente partido ya ha comenzado o tiene reportes. No se ha modificado ningún resultado.")
+
+        # Update only the dependent slot in a future, unplayed match.
+        next_match["a" if i%2==0 else "b"]=new_winner
+
+    m["score"]=[a,b]
+    m["source"]="Manual"
+    # Preserve the EA match id and ea_used entry to avoid reimporting it elsewhere.
+    if cup!=-1:
+        m["winner"]=new_winner
+    return True
+
 @router.post("/admin/relampagos/result")
 async def record_result(req:Request):
     f=await form(req)
@@ -303,17 +368,28 @@ async def record_result(req:Request):
         if cup < -1: raise ValueError("Competición inválida.")
         rounds=t["league"] if cup==-1 else (t["cups"][cup]["rounds"] if "league" in t else t["rounds"])
         m=rounds[r][i]
-        if m["score"] is not None or m["winner"] or not m["a"] or not m["b"]: return fail("Partido no disponible o ya cerrado.")
+        if not m["a"] or not m["b"] or m.get("bye"): return fail("Partido no disponible.")
+        editing=m["score"] is not None
+        if editing:
+            if f.get("version")!=result_version(m):
+                return fail("El resultado ha cambiado o ya estaba cerrado. Actualiza el panel y usa Editar resultado.")
+        elif m["winner"] or f.get("version"):
+            return fail("El partido ha cambiado. Actualiza el panel.")
         a,b=int(f["a"]),int(f["b"])
         if not (0<=a<=99 and 0<=b<=99): raise ValueError("Marcador inválido.")
         tie=f.get("tie")
         if cup!=-1 and a==b and tie not in ("a","b"): raise ValueError("Indica el ganador del desempate.")
-        m["score"]=[a,b]
-        if cup==-1:
-            qualify(t)
+        if editing:
+            if not correct_result(t,rounds,m,cup,r,i,a,b,tie,c):
+                return RedirectResponse("/admin/relampagos",303)
         else:
-            m["winner"]=m["a"] if a>b or (a==b and tie=="a") else m["b"]
-            advance(rounds)
+            m["score"]=[a,b]
+            m["source"]="Manual"
+            if cup==-1:
+                qualify(t)
+            else:
+                m["winner"]=m["a"] if a>b or (a==b and tie=="a") else m["b"]
+                advance(rounds)
         c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(t,ensure_ascii=False),t["id"]))
         c.commit()
     except (ValueError,KeyError,IndexError) as e:
