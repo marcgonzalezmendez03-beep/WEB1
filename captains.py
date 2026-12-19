@@ -159,17 +159,18 @@ def candidates(rows,a,b,scheduled,margin):
             out.append((mid,score))
         except (KeyError,ValueError,TypeError,OverflowError):continue
     return list({mid:score for mid,score in out}.items())
-def sync_once():
+def sync_once(only=None):
     now=datetime.now(TZ); cache={}
     for snapshot in get_all():
         if "league" not in snapshot:continue
         with closing(db()) as c:
             links={r["team"]:r["club_id"] for r in c.execute("SELECT * FROM tournament_links WHERE tournament=?",(snapshot["id"],))}
         for m in fixtures(snapshot):
+            if only and only!=(snapshot["id"],m["a"],m["b"],m["time"]):continue
             if m["score"] is not None or not m["a"] or not m["b"]:continue
             when=datetime.fromisoformat(m["time"]).replace(tzinfo=TZ)
             margin=min(10,max(7,int(snapshot.get("margin",7))))
-            if not when-timedelta(minutes=margin)<=now<=when+timedelta(hours=3):continue
+            if now<when-timedelta(minutes=margin) or (not only and now>when+timedelta(hours=3)):continue
             a,b=links.get(m["a"]),links.get(m["b"])
             if not a or not b:continue
             if a not in cache:
