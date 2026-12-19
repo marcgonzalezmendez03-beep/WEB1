@@ -161,7 +161,7 @@ def fixture(t,m,r,i,cup):
 @router.get("/admin/relampagos",response_class=HTMLResponse)
 def admin_tournaments(req:Request):
     guard(req)
-    parts=['<p><a href="/admin">← Panel de control</a></p><h1>Relámpagos</h1><p>Organización y resultados · Clubes Pro</p><article><h2>Nuevo torneo</h2><p>Pega nombres o una lista de WhatsApp. Se buscarán coincidencias exactas en EA; las ambiguas se podrán vincular desde Capitanes. Se descartan los teléfonos. Se crean relámpagos del tamaño elegido en el orden de la lista: Gold, Bronze y Silver. Cada equipo juega tres jornadas antes de las eliminatorias.</p><form method="post" action="/admin/relampagos/create"><label>Nombre <input name="name" value="Relámpago" maxlength="100" required></label><label>Fecha <input type="date" name="date" required></label><label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label><label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required style="width:80px"></label><label>Margen <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label><label>Equipos por torneo <input type="number" name="group_size" min="4" max="128" step="2" placeholder="Automático"></label><label>Formato <select name="format"><option value="groups">GRUPOS (8 equipos)</option><option value="1">Champions League</option><option value="2">Champions + Europa League</option><option value="3" selected>Champions + Europa + Conference</option></select></label><textarea name="raw" maxlength="50000" style="width:100%;min-height:180px" placeholder="Pega aquí el mensaje con los equipos…" required></textarea><p id="import-info" style="width:100%;color:#e8c479"></p><button>Importar y generar liguilla</button></form></article>']
+    parts=['<p><a href="/admin">← Panel de control</a></p><h1>Relámpagos</h1><p>Organización y resultados · Clubes Pro</p><article><h2>Nuevo torneo</h2><p>Pega nombres o una lista de WhatsApp. Se buscarán coincidencias exactas en EA; las ambiguas se podrán vincular desde Capitanes. Se descartan los teléfonos. Se crean relámpagos del tamaño elegido en el orden de la lista: Gold, Bronze y Silver. Cada equipo juega tres jornadas antes de las eliminatorias.</p><form method="post" action="/admin/relampagos/create"><label>Nombre <input name="name" value="Relámpago" maxlength="100" required></label><label>Fecha <input type="date" name="date" required></label><label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label><label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required style="width:80px"></label><label>Margen <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label><label>Equipos por torneo <input type="number" name="group_size" min="4" max="128" step="2" placeholder="Automático"></label><label>Formato <select name="format"><option value="groups" selected>GRUPOS (8 equipos)</option><option value="1">Champions League</option><option value="2">Champions + Europa League</option><option value="3">Champions + Europa + Conference</option></select></label><textarea name="raw" maxlength="50000" style="width:100%;min-height:180px" placeholder="Pega aquí el mensaje con los equipos…" required></textarea><p id="import-info" style="width:100%;color:#e8c479"></p><button>Importar y generar liguilla</button></form></article>']
     from captains import db as links_db
     c=links_db()
     try:
@@ -182,6 +182,8 @@ def admin_tournaments(req:Request):
                     parts.append('<form method="post" action="/admin/relampagos/draw-pending" onsubmit="return confirm(\'¿Marcar todos los pendientes como 0-0?\')"><input type="hidden" name="id" value="'+esc(t["id"])+'"><button>Marcar pendientes como empate (0-0)</button></form>')
                 else:
                     parts.append('<p>Empates administrativos disponibles a partir de las 23:30.</p>')
+            if len(t["teams"])==8 and not t.get("groups") and not t["cups"] and all(m["score"] is None for day in t["league"] for m in day):
+                parts.append('<form method="post" action="/admin/relampagos/convert-groups"><input type="hidden" name="id" value="'+esc(t["id"])+'"><button>Convertir a 2 grupos de 4 (regenera cruces sin resultados)</button></form>')
             sections=[(chr(65+gi),set(g)) for gi,g in enumerate(t["groups"])] if t.get("groups") else [(None,set(t["teams"]))]
             parts.append('<div style="display:grid;grid-template-columns:repeat('+str(len(sections))+',minmax(0,1fr));gap:16px;align-items:start;overflow-x:auto">')
             for label,members in sections:
@@ -407,5 +409,27 @@ async def verify_team_save(req:Request):
         with c:
             if c.execute("SELECT 1 FROM tournament_links WHERE tournament=? AND club_id=? AND team<>?",(tid,cid,team)).fetchone(): return fail("Club ya vinculado a otro equipo.")
             c.execute("INSERT INTO tournament_links VALUES(?,?,?) ON CONFLICT(tournament,team) DO UPDATE SET club_id=excluded.club_id",(tid,team,cid))
+    finally: c.close()
+    return RedirectResponse("/admin/relampagos",303)
+
+@router.post("/admin/relampagos/convert-groups")
+async def convert_groups(req:Request):
+    f=await form(req)
+    c=database()
+    try:
+        c.execute("BEGIN IMMEDIATE")
+        row=c.execute("SELECT payload FROM lightning_tournaments WHERE id=?",(f.get("id",""),)).fetchone()
+        if not row: return fail("Torneo no encontrado.")
+        t=json.loads(row[0])
+        if len(t["teams"])!=8 or t.get("groups") or t.get("cups") or not t.get("league") or any(m["score"] is not None for day in t["league"] for m in day):
+            return fail("Solo se pueden convertir torneos de ocho equipos sin resultados.")
+        t["groups"]=[t["seed"][:4],t["seed"][4:]]
+        t["format"]="groups"
+        t["sizes"]=[4]
+        start=datetime.fromisoformat(t["date"]+"T"+t["start"])
+        a,b=[league_schedule(g,start,t["interval"]) for g in t["groups"]]
+        t["league"]=[x+y for x,y in zip(a,b)]
+        c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(t,ensure_ascii=False),t["id"]))
+        c.commit()
     finally: c.close()
     return RedirectResponse("/admin/relampagos",303)
