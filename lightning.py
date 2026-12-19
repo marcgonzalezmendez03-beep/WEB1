@@ -171,6 +171,10 @@ def admin_tournaments(req:Request):
         t["_ea_links"]={row[1]:row[2] for row in all_links if row[0]==t["id"]}
         parts.append('<details class="admin-fold"><summary><div><strong>'+esc(t["name"])+'</strong><small>'+esc(t["date"])+' · '+str(len(t["teams"]))+' equipos</small></div></summary><div class="admin-fold-body">')
         parts.append('<form method="post" action="/admin/relampagos/delete" onsubmit="return confirm(\'¿Eliminar definitivamente este relámpago y sus resultados?\')"><input type="hidden" name="id" value="'+esc(t["id"])+'"><button style="color:#ff7777">Eliminar relámpago</button></form>')
+        parts.append('<article style="border:1px solid #9d824a;border-radius:16px;padding:18px;margin:12px 0"><h3>Verificación de equipos EA · '+str(len(t["_ea_links"]))+'/'+str(len(t["teams"]))+'</h3>')
+        for team in t["teams"]:
+            parts.append('<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px;border-bottom:1px solid #333"><strong>'+team_label(t,team)+'</strong><form method="get" action="/admin/relampagos/verify"><input type="hidden" name="id" value="'+esc(t["id"])+'"><input type="hidden" name="team" value="'+esc(team)+'"><button>Buscar en EA</button></form></div>')
+        parts.append('</article>')
         if "league" in t:
             parts.append('<h3>Fase de liga · 3 jornadas</h3>')
             if any(m["score"] is None for day in t["league"] for m in day):
@@ -180,7 +184,7 @@ def admin_tournaments(req:Request):
                     parts.append('<p>Empates administrativos disponibles a partir de las 23:30.</p>')
             sections=[(chr(65+gi),set(g)) for gi,g in enumerate(t["groups"])] if t.get("groups") else [(None,set(t["teams"]))]
             for label,members in sections:
-                if label: parts.append('<h3>Grupo '+label+' · 4 equipos</h3>')
+                if label: parts.append('<h3 style="padding:16px;background:#18263b;border-left:4px solid #e8c479;border-radius:10px;color:#e8c479">GRUPO '+label+' · 4 equipos</h3>')
                 for r,day in enumerate(t["league"]):
                     indexed=[(i,m) for i,m in enumerate(day) if m["a"] in members and m["b"] in members]
                     parts.append('<details class="admin-fold" open><summary><strong>Jornada '+str(r+1)+'</strong><span class="admin-count">'+str(sum(m["score"] is not None for i,m in indexed))+'/'+str(len(indexed))+'</span></summary><div class="admin-fold-body">')
@@ -362,4 +366,40 @@ async def admin_search_match(req:Request):
     except (ValueError,KeyError,IndexError,StopIteration):
         return fail("Partido no encontrado.")
     await asyncio.to_thread(sync_once, (t["id"],m["a"],m["b"],m["time"]))
+    return RedirectResponse("/admin/relampagos",303)
+
+@router.get("/admin/relampagos/verify",response_class=HTMLResponse)
+def verify_team(req:Request,id:str,team:str,q:str=""):
+    guard(req)
+    from captains import search
+    t=next((x for x in get_all() if x["id"]==id and team in x["teams"]),None)
+    if not t: return fail("Equipo no encontrado.")
+    q=(q or team)[:80]
+    out='<p><a href="/admin/relampagos">← Relámpagos</a></p><h1>Verificar '+esc(team)+'</h1><form method="get"><input type="hidden" name="id" value="'+esc(id)+'"><input type="hidden" name="team" value="'+esc(team)+'"><input name="q" value="'+esc(q)+'"><button>Buscar</button></form>'
+    try:
+        results=search(q)
+    except Exception:
+        return page(out+'<p>EA no disponible. Inténtalo de nuevo.</p>')
+    if not results: out+='<p>No se encontraron clubes. Prueba otro nombre.</p>'
+    for cid,name in results:
+        out+='<article><strong>'+esc(name)+'</strong> · ID '+esc(cid)+'<form method="post" action="/admin/relampagos/verify"><input type="hidden" name="id" value="'+esc(id)+'"><input type="hidden" name="team" value="'+esc(team)+'"><input type="hidden" name="q" value="'+esc(q)+'"><input type="hidden" name="cid" value="'+esc(cid)+'"><button>Vincular este club</button></form></article>'
+    return page(out)
+
+@router.post("/admin/relampagos/verify")
+async def verify_team_save(req:Request):
+    f=await form(req)
+    from captains import db as links_db, search
+    tid,team,cid=f.get("id"),f.get("team"),f.get("cid")
+    if not any(t["id"]==tid and team in t["teams"] for t in get_all()): return fail("Equipo no encontrado.")
+    try:
+        results=dict(await asyncio.to_thread(search,f.get("q","")[:80]))
+    except Exception:
+        return fail("EA no disponible.")
+    if cid not in results: return fail("Club no encontrado en EA.")
+    c=links_db()
+    try:
+        with c:
+            if c.execute("SELECT 1 FROM tournament_links WHERE tournament=? AND club_id=? AND team<>?",(tid,cid,team)).fetchone(): return fail("Club ya vinculado a otro equipo.")
+            c.execute("INSERT INTO tournament_links VALUES(?,?,?) ON CONFLICT(tournament,team) DO UPDATE SET club_id=excluded.club_id",(tid,team,cid))
+    finally: c.close()
     return RedirectResponse("/admin/relampagos",303)
