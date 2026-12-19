@@ -138,8 +138,14 @@ def public_tournaments():
 def can_draw_pending(t):
     return datetime.now(ZoneInfo("Europe/Madrid")) >= datetime.fromisoformat(t["date"]+"T23:30").replace(tzinfo=ZoneInfo("Europe/Madrid"))
 
+def team_label(t,name):
+    if not name: return esc("Pendiente")
+    cid=t.get("_ea_links",{}).get(name)
+    if not cid: return esc(name)+' <span style="color:#aaa;font-size:11px">EA pendiente</span>'
+    return esc(name)+' <span title="Club vinculado a EA · ID '+esc(cid)+'" style="color:#75d99b;font-size:11px">✓ EA</span>'
+
 def fixture(t,m,r,i,cup):
-    text='<div class="admin-match"><div><strong>'+esc(m["a"] or "Pendiente")+' — '+esc(m["b"] or ("Pase directo" if m["bye"] else "Pendiente"))+'</strong><small>'+esc(m["time"].replace("T"," "))+'</small></div>'
+    text='<div class="admin-match"><div><strong>'+team_label(t,m["a"])+' — '+(team_label(t,m["b"]) if m["b"] else esc("Pase directo" if m["bye"] else "Pendiente"))+'</strong><small>'+esc(m["time"].replace("T"," "))+'</small></div>'
     if m["score"] is None and m["a"] and m["b"]:
         text+='<form method="post" action="/admin/relampagos/search-match"><input type="hidden" name="id" value="'+esc(t["id"])+'"><input type="hidden" name="cup" value="'+str(cup)+'"><input type="hidden" name="round" value="'+str(r)+'"><input type="hidden" name="match" value="'+str(i)+'"><button>Buscar resultado en EA</button></form>'
     score=m["score"]
@@ -156,7 +162,13 @@ def fixture(t,m,r,i,cup):
 def admin_tournaments(req:Request):
     guard(req)
     parts=['<p><a href="/admin">← Panel de control</a></p><h1>Relámpagos</h1><p>Organización y resultados · Clubes Pro</p><article><h2>Nuevo torneo</h2><p>Pega nombres o una lista de WhatsApp. Se buscarán coincidencias exactas en EA; las ambiguas se podrán vincular desde Capitanes. Se descartan los teléfonos. Se crean relámpagos del tamaño elegido en el orden de la lista: Gold, Bronze y Silver. Cada equipo juega tres jornadas antes de las eliminatorias.</p><form method="post" action="/admin/relampagos/create"><label>Nombre <input name="name" value="Relámpago" maxlength="100" required></label><label>Fecha <input type="date" name="date" required></label><label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label><label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required style="width:80px"></label><label>Margen <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label><label>Equipos por torneo <input type="number" name="group_size" min="4" max="128" step="2" placeholder="Automático"></label><label>Formato <select name="format"><option value="groups">GRUPOS (8 equipos)</option><option value="1">Champions League</option><option value="2">Champions + Europa League</option><option value="3" selected>Champions + Europa + Conference</option></select></label><textarea name="raw" maxlength="50000" style="width:100%;min-height:180px" placeholder="Pega aquí el mensaje con los equipos…" required></textarea><p id="import-info" style="width:100%;color:#e8c479"></p><button>Importar y generar liguilla</button></form></article>']
+    from captains import db as links_db
+    c=links_db()
+    try:
+        all_links=list(c.execute("SELECT tournament,team,club_id FROM tournament_links"))
+    finally: c.close()
     for t in get_all():
+        t["_ea_links"]={row[1]:row[2] for row in all_links if row[0]==t["id"]}
         parts.append('<details class="admin-fold"><summary><div><strong>'+esc(t["name"])+'</strong><small>'+esc(t["date"])+' · '+str(len(t["teams"]))+' equipos</small></div></summary><div class="admin-fold-body">')
         parts.append('<form method="post" action="/admin/relampagos/delete" onsubmit="return confirm(\'¿Eliminar definitivamente este relámpago y sus resultados?\')"><input type="hidden" name="id" value="'+esc(t["id"])+'"><button style="color:#ff7777">Eliminar relámpago</button></form>')
         if "league" in t:
