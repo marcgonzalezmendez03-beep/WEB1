@@ -178,10 +178,14 @@ def admin_tournaments(req:Request):
                     parts.append('<form method="post" action="/admin/relampagos/draw-pending" onsubmit="return confirm(\'¿Marcar todos los pendientes como 0-0?\')"><input type="hidden" name="id" value="'+esc(t["id"])+'"><button>Marcar pendientes como empate (0-0)</button></form>')
                 else:
                     parts.append('<p>Empates administrativos disponibles a partir de las 23:30.</p>')
-            for r,day in enumerate(t["league"]):
-                parts.append('<details class="admin-fold"><summary><strong>Jornada '+str(r+1)+'</strong><span class="admin-count">'+str(sum(m["score"] is not None for m in day))+'/'+str(len(day))+'</span></summary><div class="admin-fold-body">')
-                parts.extend(fixture(t,m,r,i,-1) for i,m in enumerate(day))
-                parts.append('</div></details>')
+            sections=[(chr(65+gi),set(g)) for gi,g in enumerate(t["groups"])] if t.get("groups") else [(None,set(t["teams"]))]
+            for label,members in sections:
+                if label: parts.append('<h3>Grupo '+label+' · 4 equipos</h3>')
+                for r,day in enumerate(t["league"]):
+                    indexed=[(i,m) for i,m in enumerate(day) if m["a"] in members and m["b"] in members]
+                    parts.append('<details class="admin-fold" open><summary><strong>Jornada '+str(r+1)+'</strong><span class="admin-count">'+str(sum(m["score"] is not None for i,m in indexed))+'/'+str(len(indexed))+'</span></summary><div class="admin-fold-body">')
+                    parts.extend(fixture(t,m,r,i,-1) for i,m in indexed)
+                    parts.append('</div></details>')
             parts.append('<details class="admin-fold"><summary><strong>Clasificación general</strong></summary><div class="admin-fold-body" style="overflow:auto"><table style="width:100%;text-align:left"><thead><tr><th>POS</th><th>Equipo</th><th>PJ</th><th>DG</th><th>PTS</th><th>Destino</th></tr></thead><tbody>')
             tables=group_tables(t) if t.get("groups") else [standings(t)]
             for gi,table in enumerate(tables):
