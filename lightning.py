@@ -203,13 +203,15 @@ def admin_tournaments(req:Request):
                     parts.append('<tr><td>'+str(i+1)+'</td><td>'+esc(x["team"])+'</td><td>'+str(x["pj"])+'</td><td>'+str(x["dg"])+'</td><td>'+str(x["pts"])+'</td><td>'+esc(cup)+'</td></tr>')
             parts.append('</tbody></table><p>Desempate: puntos, diferencia de goles, goles a favor, victorias y sorteo inicial.</p></div></details>')
             cups=t["cups"]
-            if not cups:parts.append('<p>Las eliminatorias se generarán al completar todos los partidos de liga.</p>')
+            if not cups and t.get("groups"):
+                parts.append('<section style="margin-top:20px;padding:18px;border:1px solid #ad8c4d;border-radius:14px"><h3>SEMIFINALES</h3><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px"><div class="admin-match">1.º Grupo A — 2.º Grupo B</div><div class="admin-match">1.º Grupo B — 2.º Grupo A</div></div><h3>FINAL</h3><div class="admin-match">Ganador semifinal 1 — Ganador semifinal 2</div><p>Clasificación automática al completar las jornadas.</p></section>')
+            elif not cups:parts.append('<p>Las eliminatorias se generarán al completar todos los partidos de liga.</p>')
         else: cups=[dict(name="Eliminatoria",rounds=t["rounds"])]
         for c,cup in enumerate(cups):
             champion=cup["rounds"][-1][0]["winner"]
-            parts.append('<details class="admin-fold"><summary><strong>'+esc(cup["name"])+('</strong><small>Campeón: '+esc(champion) if champion else '</strong><small>Eliminatorias')+'</small></summary><div class="admin-fold-body">')
+            parts.append('<details class="admin-fold" open><summary><strong>'+esc(cup["name"])+('</strong><small>Campeón: '+esc(champion) if champion else '</strong><small>Eliminatorias')+'</small></summary><div class="admin-fold-body">')
             for r,matches in enumerate(cup["rounds"]):
-                parts.append('<details class="admin-fold"><summary><strong>'+round_name(len(matches))+'</strong></summary><div class="admin-fold-body">')
+                parts.append('<details class="admin-fold" open><summary><strong>'+round_name(len(matches))+'</strong></summary><div class="admin-fold-body">')
                 parts.extend(fixture(t,m,r,i,c) for i,m in enumerate(matches))
                 parts.append('</div></details>')
             parts.append('</div></details>')
