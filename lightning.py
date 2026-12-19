@@ -183,13 +183,17 @@ def admin_tournaments(req:Request):
                 else:
                     parts.append('<p>Empates administrativos disponibles a partir de las 23:30.</p>')
             sections=[(chr(65+gi),set(g)) for gi,g in enumerate(t["groups"])] if t.get("groups") else [(None,set(t["teams"]))]
+            parts.append('<div style="display:grid;grid-template-columns:repeat('+str(len(sections))+',minmax(0,1fr));gap:16px;align-items:start;overflow-x:auto">')
             for label,members in sections:
+                parts.append('<section style="min-width:0;border:1px solid #554b35;border-radius:14px;padding:12px;background:rgba(15,24,39,.65)">')
                 if label: parts.append('<h3 style="padding:16px;background:#18263b;border-left:4px solid #e8c479;border-radius:10px;color:#e8c479">GRUPO '+label+' · 4 equipos</h3>')
                 for r,day in enumerate(t["league"]):
                     indexed=[(i,m) for i,m in enumerate(day) if m["a"] in members and m["b"] in members]
                     parts.append('<details class="admin-fold" open><summary><strong>Jornada '+str(r+1)+'</strong><span class="admin-count">'+str(sum(m["score"] is not None for i,m in indexed))+'/'+str(len(indexed))+'</span></summary><div class="admin-fold-body">')
                     parts.extend(fixture(t,m,r,i,-1) for i,m in indexed)
                     parts.append('</div></details>')
+                parts.append('</section>')
+            parts.append('</div>')
             parts.append('<details class="admin-fold"><summary><strong>Clasificación general</strong></summary><div class="admin-fold-body" style="overflow:auto"><table style="width:100%;text-align:left"><thead><tr><th>POS</th><th>Equipo</th><th>PJ</th><th>DG</th><th>PTS</th><th>Destino</th></tr></thead><tbody>')
             tables=group_tables(t) if t.get("groups") else [standings(t)]
             for gi,table in enumerate(tables):
