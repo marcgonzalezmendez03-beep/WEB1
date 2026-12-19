@@ -140,25 +140,75 @@ async def assign(req:Request):
             else:raise HTTPException(400,"Club no aprobado")
     except sqlite3.IntegrityError:raise HTTPException(409,"Club ya asignado")
     return RedirectResponse("/admin/capitanes",303)
+# One-time data repair for the 19 December tournament. The official EA club
+# search and both opponents' friendly histories established these IDs.
+# The displayed name "Los Paquetes FC" belongs to LOS PAQUETES CF (2664057),
+# not the separate club named Los paquetes fC (2213020).
+VERIFIED_DEC19_LINKS = {
+    "CT Kronos": "649114", "Genesis FCL": "272926",
+    "Los Intocables": "5360", "Los Paquetes FC": "2664057",
+    "Shousha FC": "108624", "SD Feiraco": "122529",
+    "Villazora FC": "17687", "Palmas United": "2413325",
+}
+def repair_verified_tournament_links():
+    """Apply the explicitly verified club links once; never edit match payloads."""
+    tid = "recup-20261219"
+    with closing(db()) as c,c:
+        c.execute("CREATE TABLE IF NOT EXISTS tournament_link_repairs (id TEXT PRIMARY KEY)")
+        c.execute("BEGIN IMMEDIATE")
+        if c.execute("SELECT 1 FROM tournament_link_repairs WHERE id=?",(tid,)).fetchone():
+            return
+        row=c.execute("SELECT payload FROM lightning_tournaments WHERE id=?",(tid,)).fetchone()
+        if not row:
+            return
+        t=json.loads(row[0])
+        if t.get("date")!="2026-12-19" or set(t.get("teams",[]))!=set(VERIFIED_DEC19_LINKS):
+            return
+        for team,cid in VERIFIED_DEC19_LINKS.items():
+            current=c.execute("SELECT club_id FROM tournament_links WHERE tournament=? AND team=?",(tid,team)).fetchone()
+            if current and not (team=="Los Paquetes FC" and current[0]=="2213020"):
+                continue
+            if c.execute("SELECT 1 FROM tournament_links WHERE tournament=? AND club_id=? AND team<>?",(tid,cid,team)).fetchone():
+                continue
+            c.execute("INSERT INTO tournament_links VALUES(?,?,?) ON CONFLICT(tournament,team) DO UPDATE SET club_id=excluded.club_id",(tid,team,cid))
+        c.execute("INSERT INTO tournament_link_repairs VALUES(?)",(tid,))
+
 def fixtures(t):
     return [m for day in t.get("league",[]) for m in day]+[m for cup in t.get("cups",[]) for day in cup["rounds"] for m in day]
-def candidates(rows,a,b,scheduled,margin):
-    out=[]
+def match_time(raw):
+    if isinstance(raw,bool) or raw is None:
+        raise ValueError("Invalid EA timestamp")
+    if isinstance(raw,(int,float)) or str(raw).replace(".","",1).isdigit():
+        value=float(raw)
+        return datetime.fromtimestamp(value/1000 if value>1e11 else value,TZ)
+    dt=datetime.fromisoformat(str(raw).replace("Z","+00:00"))
+    if dt.tzinfo is None:
+        raise ValueError("EA timestamp has no timezone")
+    return dt.astimezone(TZ)
+
+def candidates(rows,a,b,scheduled,margin,interval=20):
+    out={}
+    conflicting=set()
     for row in rows if isinstance(rows,list) else []:
         try:
-            clubs=row["clubs"];mid=str(row["matchId"])
-            if set(map(str,clubs))!={a,b}:continue
-            # Explicit kickoff only; unknown timestamp semantics must not silently validate.
+            clubs={str(cid):club for cid,club in row["clubs"].items()}
+            mid=str(row.get("matchId") or "").strip()
+            if not mid or set(clubs)!={a,b}:continue
+            # Explicit kickoff takes priority. EA friendlies usually only expose
+            # timestamp, which can reflect completion rather than kickoff.
+            # Accept that time only in the match slot plus the configured margin.
             raw=row.get("startTime") or row.get("kickoff")
-            if raw is None:continue
-            dt=datetime.fromtimestamp(float(raw),TZ) if str(raw).isdigit() else datetime.fromisoformat(str(raw).replace("Z","+00:00"))
-            if dt.tzinfo is None:continue
-            if abs((dt-scheduled).total_seconds())>margin*60:continue
+            explicit=raw is not None
+            dt=match_time(raw if explicit else row.get("timestamp"))
+            delta=(dt-scheduled).total_seconds()
+            if not -margin*60<=delta<=(margin if explicit else interval+margin)*60:continue
             score=[int(clubs[x]["goals"]) for x in (a,b)]
             if not all(0<=v<=99 for v in score):continue
-            out.append((mid,score))
-        except (KeyError,ValueError,TypeError,OverflowError):continue
-    return list({mid:score for mid,score in out}.items())
+            if mid in out and out[mid]!=score:conflicting.add(mid)
+            out[mid]=score
+        except (KeyError,ValueError,TypeError,AttributeError,OverflowError,OSError):continue
+    return [(mid,score) for mid,score in out.items() if mid not in conflicting]
+
 def sync_once(only=None):
     now=datetime.now(TZ); cache={}
     for snapshot in get_all():
@@ -173,15 +223,29 @@ def sync_once(only=None):
             if now<when-timedelta(minutes=margin) or (not only and now>when+timedelta(hours=3)):continue
             a,b=links.get(m["a"]),links.get(m["b"])
             if not a or not b:continue
-            if a not in cache:
-                try:cache[a]=ea("clubs/matches",{"clubIds":a,"matchType":"friendlyMatch"})
-                except Exception:
-                    import logging
-                    logging.getLogger(__name__).exception("EA tournament match lookup failed for club %s",a)
-                    cache[a]=[]
-            matches=candidates(cache[a],a,b,when,margin)
+            for cid in (a,b):
+                if cid not in cache:
+                    try:
+                        rows=ea("clubs/matches",{"clubIds":cid,"matchType":"friendlyMatch","maxResultCount":10})
+                        cache[cid]=rows if isinstance(rows,list) else []
+                    except Exception:
+                        import logging
+                        logging.getLogger(__name__).exception("EA tournament match lookup failed for club %s",cid)
+                        cache[cid]=[]
+            rows=cache[a]+cache[b]
+            interval=min(120,max(10,int(snapshot.get("interval",20))))
+            matches=candidates(rows,a,b,when,margin,interval)
             if len(matches)!=1:continue
             mid,score=matches[0]
+            # If another scheduled fixture with this pairing also fits, the EA
+            # match must stay pending so an organizer can distinguish the games.
+            ambiguous=False
+            for other in fixtures(snapshot):
+                if other is m or {other["a"],other["b"]}!={m["a"],m["b"]}:continue
+                other_when=datetime.fromisoformat(other["time"]).replace(tzinfo=TZ)
+                if any(match_id==mid for match_id,_ in candidates(rows,a,b,other_when,margin,interval)):
+                    ambiguous=True;break
+            if ambiguous:continue
             with closing(db()) as c,c:
                 c.execute("BEGIN IMMEDIATE")
                 row=c.execute("SELECT payload FROM lightning_tournaments WHERE id=?",(snapshot["id"],)).fetchone()
@@ -200,8 +264,13 @@ def sync_once(only=None):
                 c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(t,ensure_ascii=False),t["id"]))
 async def periodic():
     import logging
+    repaired=False
     while True:
-        try:await asyncio.to_thread(sync_once)
+        try:
+            if not repaired:
+                await asyncio.to_thread(repair_verified_tournament_links)
+                repaired=True
+            await asyncio.to_thread(sync_once)
         except Exception:logging.exception("Tournament synchronization")
         await asyncio.sleep(60)
 
