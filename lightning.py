@@ -7,6 +7,7 @@ import re
 import secrets
 import unicodedata
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from urllib.parse import parse_qs
 from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -134,6 +135,9 @@ def public_tournaments():
     from fastapi.responses import JSONResponse
     return JSONResponse({"tournaments":[dict(t,standings=standings(t),group_standings=group_tables(t) if t.get("groups") else None) if "league" in t else t for t in get_all()]}, headers={"Cache-Control":"no-store, max-age=0"})
 
+def can_draw_pending(t):
+    return datetime.now(ZoneInfo("Europe/Madrid")) >= datetime.fromisoformat(t["date"]+"T23:30").replace(tzinfo=ZoneInfo("Europe/Madrid"))
+
 def fixture(t,m,r,i,cup):
     text='<div class="admin-match"><div><strong>'+esc(m["a"] or "Pendiente")+' — '+esc(m["b"] or ("Pase directo" if m["bye"] else "Pendiente"))+'</strong><small>'+esc(m["time"].replace("T"," "))+'</small></div>'
     score=m["score"]
@@ -154,6 +158,11 @@ def admin_tournaments(req:Request):
         parts.append('<details class="admin-fold"><summary><div><strong>'+esc(t["name"])+'</strong><small>'+esc(t["date"])+' · '+str(len(t["teams"]))+' equipos</small></div></summary><div class="admin-fold-body">')
         if "league" in t:
             parts.append('<h3>Fase de liga · 3 jornadas</h3>')
+            if any(m["score"] is None for day in t["league"] for m in day):
+                if can_draw_pending(t):
+                    parts.append('<form method="post" action="/admin/relampagos/draw-pending" onsubmit="return confirm(\'¿Marcar todos los pendientes como 0-0?\')"><input type="hidden" name="id" value="'+esc(t["id"])+'"><button>Marcar pendientes como empate (0-0)</button></form>')
+                else:
+                    parts.append('<p>Empates administrativos disponibles a partir de las 23:30.</p>')
             for r,day in enumerate(t["league"]):
                 parts.append('<details class="admin-fold"><summary><strong>Jornada '+str(r+1)+'</strong><span class="admin-count">'+str(sum(m["score"] is not None for m in day))+'/'+str(len(day))+'</span></summary><div class="admin-fold-body">')
                 parts.extend(fixture(t,m,r,i,-1) for i,m in enumerate(day))
@@ -278,5 +287,27 @@ async def record_result(req:Request):
         c.commit()
     except (ValueError,KeyError,IndexError) as e:
         return fail(str(e))
+    finally: c.close()
+    return RedirectResponse("/admin/relampagos",303)
+
+@router.post("/admin/relampagos/draw-pending")
+async def draw_pending(req:Request):
+    f=await form(req)
+    c=database()
+    try:
+        c.execute("BEGIN IMMEDIATE")
+        row=c.execute("SELECT payload FROM lightning_tournaments WHERE id=?",(f.get("id",""),)).fetchone()
+        if not row: return fail("Torneo no encontrado.")
+        t=json.loads(row[0])
+        if not can_draw_pending(t): return fail("Disponible a partir de las 23:30.")
+        for day in t.get("league",[]):
+            for m in day:
+                if m["score"] is None and m["a"] and m["b"]:
+                    m["score"]=[0,0]
+                    m["source"]="admin_draw"
+        if "league" in t:
+            qualify(t)
+            c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(t,ensure_ascii=False),t["id"]))
+        c.commit()
     finally: c.close()
     return RedirectResponse("/admin/relampagos",303)
