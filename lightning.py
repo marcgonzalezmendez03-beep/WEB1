@@ -140,6 +140,8 @@ def can_draw_pending(t):
 
 def fixture(t,m,r,i,cup):
     text='<div class="admin-match"><div><strong>'+esc(m["a"] or "Pendiente")+' — '+esc(m["b"] or ("Pase directo" if m["bye"] else "Pendiente"))+'</strong><small>'+esc(m["time"].replace("T"," "))+'</small></div>'
+    if m["score"] is None and m["a"] and m["b"]:
+        text+='<form method="post" action="/admin/relampagos/search-match"><input type="hidden" name="id" value="'+esc(t["id"])+'"><input type="hidden" name="cup" value="'+str(cup)+'"><input type="hidden" name="round" value="'+str(r)+'"><input type="hidden" name="match" value="'+str(i)+'"><button>Buscar resultado en EA</button></form>'
     score=m["score"]
     if score is not None:
         text+='<b>'+str(score[0])+' : '+str(score[1])+'</b><small>'+('Verificado por EA' if m.get('source')=='EA' else 'Manual')+'</small>'
@@ -328,4 +330,20 @@ async def delete_tournament(req:Request):
         c.commit()
     finally:
         c.close()
+    return RedirectResponse("/admin/relampagos",303)
+
+@router.post("/admin/relampagos/search-match")
+async def admin_search_match(req:Request):
+    f=await form(req)
+    from captains import sync_once
+    try:
+        cup,r,i=int(f["cup"]),int(f["round"]),int(f["match"])
+        if cup < -1 or r<0 or i<0: raise ValueError("Partido inválido.")
+        t=next(t for t in get_all() if t["id"]==f["id"])
+        rounds=t["league"] if cup==-1 else t["cups"][cup]["rounds"]
+        m=rounds[r][i]
+        if not m["a"] or not m["b"]: return fail("Partido pendiente de equipos.")
+    except (ValueError,KeyError,IndexError,StopIteration):
+        return fail("Partido no encontrado.")
+    await asyncio.to_thread(sync_once, (t["id"],m["a"],m["b"],m["time"]))
     return RedirectResponse("/admin/relampagos",303)
