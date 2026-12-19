@@ -156,6 +156,7 @@ def admin_tournaments(req:Request):
     parts=['<p><a href="/admin">← Panel de control</a></p><h1>Relámpagos</h1><p>Organización y resultados · Clubes Pro</p><article><h2>Nuevo torneo</h2><p>Pega nombres o una lista de WhatsApp. Se buscarán coincidencias exactas en EA; las ambiguas se podrán vincular desde Capitanes. Se descartan los teléfonos. Se crean relámpagos del tamaño elegido en el orden de la lista: Gold, Bronze y Silver. Cada equipo juega tres jornadas antes de las eliminatorias.</p><form method="post" action="/admin/relampagos/create"><label>Nombre <input name="name" value="Relámpago" maxlength="100" required></label><label>Fecha <input type="date" name="date" required></label><label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label><label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required style="width:80px"></label><label>Margen <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label><label>Equipos por torneo <input type="number" name="group_size" min="4" max="128" step="2" placeholder="Automático"></label><label>Formato <select name="format"><option value="groups">GRUPOS (8 equipos)</option><option value="1">Champions League</option><option value="2">Champions + Europa League</option><option value="3" selected>Champions + Europa + Conference</option></select></label><textarea name="raw" maxlength="50000" style="width:100%;min-height:180px" placeholder="Pega aquí el mensaje con los equipos…" required></textarea><p id="import-info" style="width:100%;color:#e8c479"></p><button>Importar y generar liguilla</button></form></article>']
     for t in get_all():
         parts.append('<details class="admin-fold"><summary><div><strong>'+esc(t["name"])+'</strong><small>'+esc(t["date"])+' · '+str(len(t["teams"]))+' equipos</small></div></summary><div class="admin-fold-body">')
+        parts.append('<form method="post" action="/admin/relampagos/delete" onsubmit="return confirm(\'¿Eliminar definitivamente este relámpago y sus resultados?\')"><input type="hidden" name="id" value="'+esc(t["id"])+'"><button style="color:#ff7777">Eliminar relámpago</button></form>')
         if "league" in t:
             parts.append('<h3>Fase de liga · 3 jornadas</h3>')
             if any(m["score"] is None for day in t["league"] for m in day):
@@ -310,4 +311,21 @@ async def draw_pending(req:Request):
             c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(t,ensure_ascii=False),t["id"]))
         c.commit()
     finally: c.close()
+    return RedirectResponse("/admin/relampagos",303)
+
+@router.post("/admin/relampagos/delete")
+async def delete_tournament(req:Request):
+    f=await form(req)
+    from captains import db as links_db
+    c=links_db()
+    try:
+        c.execute("BEGIN IMMEDIATE")
+        tid=f.get("id","")
+        if not c.execute("SELECT id FROM lightning_tournaments WHERE id=?",(tid,)).fetchone():
+            return fail("Torneo no encontrado.")
+        c.execute("DELETE FROM tournament_links WHERE tournament=?",(tid,))
+        c.execute("DELETE FROM lightning_tournaments WHERE id=?",(tid,))
+        c.commit()
+    finally:
+        c.close()
     return RedirectResponse("/admin/relampagos",303)
