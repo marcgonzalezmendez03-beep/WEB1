@@ -23,3 +23,10 @@ every imported row and commits a migration marker atomically. Later restarts
 reuse the migrated PostgreSQL data rather than restoring the original snapshot.
 The app refuses startup if PostgreSQL is required but missing or the initial
 backup cannot be validated. Keep the Postgres addon backed up after cutover.
+
+The inherited Northflank variable `NF_INTOCABLES_DB_POSTGRES_URI` is also supported.
+Instead of restarting the old service to set a snapshot ID, an operator may
+select the already verified snapshot through `public.intocables_migration_plan`
+(id INTEGER PRIMARY KEY CHECK(id=1), snapshot_id TEXT NOT NULL). Startup
+requires this explicit pointer or the environment variable and never guesses
+which backup to import. Only the first successful migration uses the pointer.

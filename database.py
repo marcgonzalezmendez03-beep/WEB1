@@ -75,8 +75,11 @@ class Connection:
         finally:
             self.close()
 
+def database_url():
+    return os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URI") or os.getenv("NF_INTOCABLES_DB_POSTGRES_URI")
+
 def connect(path):
-    url = os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URI")
+    url = database_url()
     if not url:
         if os.getenv("REQUIRE_POSTGRES") == "1":
             raise RuntimeError("DATABASE_URL is required")
@@ -105,7 +108,14 @@ def restore_backup(raw):
         return
     snapshot = os.getenv("SQLITE_MIGRATION_SNAPSHOT_ID")
     if not snapshot:
-        raise RuntimeError("SQLITE_MIGRATION_SNAPSHOT_ID is required for initial migration")
+        # A migration operator may select the verified snapshot in the private
+        # database itself; no secret/environment restart is necessary.
+        if not raw.execute("SELECT to_regclass('public.intocables_migration_plan')").fetchone()[0]:
+            raise RuntimeError("No verified SQLite migration snapshot selected")
+        plan=raw.execute("SELECT snapshot_id FROM public.intocables_migration_plan WHERE id=1").fetchone()
+        if not plan:
+            raise RuntimeError("No verified SQLite migration snapshot selected")
+        snapshot=plan[0]
     row = raw.execute("SELECT sha256,payload FROM public.intocables_sqlite_snapshots WHERE snapshot_id=%s", (snapshot,)).fetchone()
     if not row:
         raise RuntimeError("Persistent migration backup missing")

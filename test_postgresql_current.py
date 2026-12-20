@@ -25,7 +25,7 @@ class PostgreSQLCurrent(unittest.TestCase):
         schema="intocables_ci_"+uuid.uuid4().hex[:12]
         snapshot="ci-"+uuid.uuid4().hex
         report=test_lightning_reporting.ReportControls("test_admin_verifies_same_manual_result_but_not_different")
-        with patch.dict(os.environ,{"DATABASE_URL":"","POSTGRES_URI":"","REQUIRE_POSTGRES":"0"}):
+        with patch.dict(os.environ,{"DATABASE_URL":"","POSTGRES_URI":"","NF_INTOCABLES_DB_POSTGRES_URI":"","REQUIRE_POSTGRES":"0"}):
             report.setUp()
             self.addCleanup(report.doCleanups)
             with closing(admin_panel.conn()) as c,c:
@@ -39,8 +39,10 @@ class PostgreSQLCurrent(unittest.TestCase):
         with psycopg.connect(url) as raw:
             raw.execute("CREATE TABLE IF NOT EXISTS public.intocables_sqlite_snapshots (snapshot_id TEXT PRIMARY KEY, sha256 TEXT NOT NULL, payload BYTEA NOT NULL)")
             raw.execute("INSERT INTO public.intocables_sqlite_snapshots VALUES(%s,%s,%s)",(snapshot,hashlib.sha256(payload).hexdigest(),payload))
+            raw.execute("CREATE TABLE IF NOT EXISTS public.intocables_migration_plan (id INTEGER PRIMARY KEY CHECK(id=1), snapshot_id TEXT NOT NULL)")
+            raw.execute("INSERT INTO public.intocables_migration_plan VALUES(1,%s)",(snapshot,))
         try:
-            with patch.dict(os.environ,{"DATABASE_URL":url,"REQUIRE_POSTGRES":"1","INTOCABLES_PG_SCHEMA":schema,"SQLITE_MIGRATION_SNAPSHOT_ID":snapshot}):
+            with patch.dict(os.environ,{"DATABASE_URL":"","POSTGRES_URI":"","NF_INTOCABLES_DB_POSTGRES_URI":url,"REQUIRE_POSTGRES":"1","INTOCABLES_PG_SCHEMA":schema,"SQLITE_MIGRATION_SNAPSHOT_ID":""}):
                 self.assertEqual(lightning.get_all(),[report.t])
                 self.assertEqual(report.client.get("/api/relampagos").status_code,200)
                 with closing(captains.db()) as c:
@@ -63,10 +65,11 @@ class PostgreSQLCurrent(unittest.TestCase):
         finally:
             with psycopg.connect(url) as raw:
                 raw.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema)))
+                raw.execute("DELETE FROM public.intocables_migration_plan WHERE snapshot_id=%s",(snapshot,))
                 raw.execute("DELETE FROM public.intocables_sqlite_snapshots WHERE snapshot_id=%s",(snapshot,))
 
     def test_fail_closed(self):
-        with patch.dict(os.environ,{"DATABASE_URL":"","POSTGRES_URI":"","REQUIRE_POSTGRES":"1"}):
+        with patch.dict(os.environ,{"DATABASE_URL":"","POSTGRES_URI":"","NF_INTOCABLES_DB_POSTGRES_URI":"","REQUIRE_POSTGRES":"1"}):
             with self.assertRaises(RuntimeError):
                 database.connect(":memory:")
 
