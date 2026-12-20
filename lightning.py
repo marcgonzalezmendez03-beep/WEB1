@@ -10,7 +10,7 @@ import secrets
 import unicodedata
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlencode
 from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from admin_panel import conn, guard, page
@@ -150,43 +150,175 @@ def result_version(m):
     # Prevent a stale admin form from silently overwriting a newer correction.
     return hashlib.sha256(json.dumps(m, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
-def edit_result_form(t,m,r,i,cup):
+def fixture_id(tid,cup,r,i):
+    return f"fixture-{tid}-{cup}-{r}-{i}"
+
+
+def admin_fixture_url(tid,cup,r,i,status=""):
+    focus=fixture_id(tid,cup,r,i)
+    params={"focus":focus}
+    if status:params["sync"]=status
+    return "/admin/relampagos?"+urlencode(params)+"#"+focus
+
+
+def fields_html(fields):
+    return ''.join('<input type="hidden" name="'+esc(name)+'" value="'+esc(value)+'">' for name,value in fields.items())
+
+
+def report_styles():
+    return """<style>
+    .lt-admin-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}.lt-admin-groups.single{grid-template-columns:minmax(0,1fr)}
+    .admin-match.lt-report{display:block;min-width:0;scroll-margin-top:16px}.lt-report-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center}.lt-report-head .score{text-align:right}.lt-report-head small{display:block}
+    .lt-report-actions{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin-top:12px}.lt-report-actions form{justify-content:flex-start}.lt-report-actions button,.lt-report-actions a,.lt-manual summary{font-size:13px;font-weight:750;padding:9px 12px;border-radius:8px;line-height:1.35}.lt-report-actions a,.lt-manual summary{background:#242933;color:#e8c479;border:1px solid #e8c47955;cursor:pointer;display:inline-block}.lt-manual{margin-top:9px}.lt-report .lt-manual summary{padding:9px 12px;list-style:none}.lt-report .lt-manual summary::after{content:none}.lt-manual form{margin-top:10px;justify-content:flex-start!important}.lt-manual label{display:flex;flex-direction:column;gap:4px;min-width:0;overflow-wrap:anywhere;flex:1 1 115px}.lt-manual input[type=number]{width:100%;max-width:100px}.lt-manual form button{white-space:normal}.lt-lookup{font-size:12px!important}.lt-sync-notice{margin:12px 0;padding:12px;background:#302819;border:1px solid #d5b36c66;border-radius:9px;color:#ffe1a0}.lt-sync-notice.ok{background:#153126;color:#9be5ae;border-color:#469f62}.lt-match-score{font-variant-numeric:tabular-nums;white-space:nowrap}.lt-report [disabled]{opacity:.6;cursor:wait}.lt-team-links{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.lt-team-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid #ffffff15}.lt-team-row strong{flex:1 1 140px;overflow-wrap:anywhere}.lt-team-row form{flex:1 1 240px}.lt-team-row input{min-width:0;flex:1}.lt-hero-teams{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:10px;align-items:center}.lt-hero-teams h2{overflow-wrap:anywhere;margin:0;font-size:clamp(16px,3vw,26px)}
+    @media(max-width:850px){.lt-admin-groups{grid-template-columns:minmax(0,1fr)}}
+    @media(max-width:480px){.lt-report-actions>*{max-width:100%}.lt-report-actions a,.lt-report-actions button{white-space:normal}.lt-report-head{gap:7px}.lt-report .score{font-size:17px}.lt-hero-teams{gap:6px}}
+    </style><script>document.addEventListener('submit',e=>{const f=e.target;if(!f.matches('form[data-sync]'))return;const b=f.querySelector('button');if(b){b.disabled=true;b.textContent='Buscando partido en EA…';b.setAttribute('aria-busy','true')}});</script>"""
+
+
+def edit_result_form(t,m,r,i,cup,opened=False):
     score=m["score"]
-    if score is None or not m["a"] or not m["b"] or m.get("bye"):
-        return ""
+    if not m["a"] or not m["b"] or m.get("bye"):return ""
     fields={"id":t["id"],"cup":cup,"round":r,"match":i,"version":result_version(m)}
-    text='<details style="grid-column:1/-1"><summary style="cursor:pointer;color:#e8c479;font-weight:750">Editar resultado</summary><form method="post" action="/admin/relampagos/result" style="justify-content:flex-start;margin-top:8px" onsubmit="return confirm(&quot;¿Guardar la corrección de este partido?&quot;)">'
-    for name,value in fields.items():
-        text+='<input type="hidden" name="'+esc(name)+'" value="'+esc(value)+'">'
-    for side,team,goals in (("a",m["a"],score[0]),("b",m["b"],score[1])):
-        text+='<label>'+esc(team)+' <input name="'+side+'" type="number" min="0" max="99" required value="'+str(goals)+'" style="width:76px"></label>'
+    title="Editar resultado" if score is not None else "Reporte manual"
+    text='<details class="lt-manual"'+(' open' if opened else '')+'><summary>'+title+'</summary><form method="post" action="/admin/relampagos/result">'+fields_html(fields)
+    for side,team,goals in (("a",m["a"],score[0] if score is not None else ""),("b",m["b"],score[1] if score is not None else "")):
+        text+='<label>'+esc(team)+' <input name="'+side+'" type="number" min="0" max="99" required value="'+str(goals)+'"></label>'
     if cup!=-1:
         text+='<label>Ganador si empatan <select name="tie"><option value="">Desempate</option>'
         for side in ("a","b"):
             selected=' selected' if m.get("winner")==m[side] else ''
             text+='<option value="'+side+'"'+selected+'>'+esc(m[side])+'</option>'
         text+='</select></label>'
-    return text+'<button>Guardar corrección</button></form></details>'
+    return text+'<button>'+('Guardar corrección' if score is not None else 'Guardar resultado')+'</button></form></details>'
 
-def fixture(t,m,r,i,cup):
-    text='<div class="admin-match"><div><strong>'+team_label(t,m["a"])+' — '+(team_label(t,m["b"]) if m["b"] else esc("Pase directo" if m["bye"] else "Pendiente"))+'</strong><small>'+esc(m["time"].replace("T"," "))+'</small></div>'
-    if m["score"] is None and m["a"] and m["b"]:
-        text+='<form method="post" action="/admin/relampagos/search-match"><input type="hidden" name="id" value="'+esc(t["id"])+'"><input type="hidden" name="cup" value="'+str(cup)+'"><input type="hidden" name="round" value="'+str(r)+'"><input type="hidden" name="match" value="'+str(i)+'"><button>Buscar resultado en EA</button></form>'
+
+def fixture(t,m,r,i,cup,focus="",sync=""):
+    from captains import SYNC_MESSAGES
+    fid=fixture_id(t["id"],cup,r,i)
     score=m["score"]
-    if score is not None:
-        text+='<b>'+str(score[0])+' : '+str(score[1])+'</b><small>'+('Verificado por EA' if m.get('source')=='EA' else 'Manual')+'</small>'
-        if m["winner"]:text+='<small>Clasifica: '+esc(m["winner"])+'</small>'
-        text+=edit_result_form(t,m,r,i,cup)
-    elif m["a"] and m["b"]:
-        text+='<form method="post" action="/admin/relampagos/result"><input type="hidden" name="id" value="'+esc(t["id"])+'"><input type="hidden" name="cup" value="'+str(cup)+'"><input type="hidden" name="round" value="'+str(r)+'"><input type="hidden" name="match" value="'+str(i)+'"><input aria-label="Goles local" type="number" name="a" min="0" max="99" required style="width:65px"><input aria-label="Goles visitante" type="number" name="b" min="0" max="99" required style="width:65px">'
-        if cup!=-1:text+='<select name="tie"><option value="">Desempate</option><option value="a">'+esc(m["a"])+'</option><option value="b">'+esc(m["b"])+'</option></select>'
-        text+='<button>Guardar</button></form>'
+    text='<div class="admin-match lt-report" id="'+esc(fid)+'"><div class="lt-report-head"><div><strong>'+team_label(t,m["a"])+' — '+(team_label(t,m["b"]) if m["b"] else esc("Pase directo" if m["bye"] else "Pendiente"))+'</strong><small>'+esc(m["time"].replace("T"," "))+'</small></div><div class="score">'+(str(score[0])+' : '+str(score[1]) if score is not None else 'VS')+'<small>'+('EA verificado' if m.get('source')=='EA' else 'Manual' if score is not None else 'Pendiente')+'</small></div></div>'
+    if m["winner"]:text+='<small>Clasifica: '+esc(m["winner"])+'</small>'
+    if m["a"] and m["b"] and not m.get("bye"):
+        fields={"id":t["id"],"cup":cup,"round":r,"match":i}
+        text+='<div class="lt-report-actions"><form method="post" action="/admin/relampagos/search-match" data-sync>'+fields_html(fields)+'<button>Sincronizar con EA</button></form><a href="/relampagos/partido/'+esc(t["id"])+'/'+str(cup)+'/'+str(r)+'/'+str(i)+'">Ver partido y estadísticas</a></div>'
+        if focus==fid and sync in SYNC_MESSAGES:
+            text+='<p role="status" class="lt-sync-notice'+(' ok' if sync in ('synced','already') else '')+'">'+esc(SYNC_MESSAGES[sync])+'</p>'
+        text+=edit_result_form(t,m,r,i,cup,focus==fid and bool(sync) and sync not in ('synced','already'))
+        text+='<div class="lt-report-actions lt-team-links">'+''.join('<a class="lt-lookup" href="/admin/relampagos/verify?'+esc(urlencode({"id":t["id"],"team":team,"focus":fid}))+'">Buscar equipo EA · '+esc(team)+'</a>' for team in (m["a"],m["b"]))+'</div>'
+        dt=datetime.fromisoformat(m["time"]).strftime('%Y-%m-%dT%H:%M')
+        text+='<details class="lt-manual"><summary>Editar horario</summary><form method="post" action="/admin/relampagos/schedule">'+fields_html(dict(fields,version=result_version(m)))+'<label>Fecha y hora (Madrid)<input type="datetime-local" name="time" required value="'+esc(dt)+'"></label><button>Guardar horario</button></form></details>'
     return text+'</div>'
 
+def admin_tournament_url(tid,focus=""):
+    if re.fullmatch(r"fixture-"+re.escape(tid)+r"--?\d+-\d+-\d+",focus or ""):
+        return "/admin/relampagos?"+urlencode({"focus":focus})+"#"+focus
+    return "/admin/relampagos?"+urlencode({"torneo":tid})
+
+
+def tournament_settings(t):
+    fields=fields_html({"id":t["id"]})
+    out='<details class="admin-fold"><summary><strong>Editar datos del relámpago</strong></summary><div class="admin-fold-body"><form method="post" action="/admin/relampagos/settings">'+fields
+    out+='<label>Nombre <input name="name" required maxlength="100" value="'+esc(t["name"])+'"></label>'
+    out+='<label>Fecha <input type="date" name="date" required value="'+esc(t["date"])+'"></label><label>Inicio <input type="time" name="start" required value="'+esc(t["start"])+'"></label><label>Cierre <input type="time" name="close" required value="'+esc(t.get("close","19:00"))+'"></label>'
+    out+='<label>Margen EA <select name="margin">'+''.join('<option value="'+str(v)+'"'+(' selected' if int(t.get("margin",7))==v else '')+'>±'+str(v)+' min</option>' for v in (7,10))+'</select></label><p style="width:100%">Cambiar fecha o inicio desplaza los horarios solo si el torneo no tiene resultados ni reportes. Para corregir una hora concreta, usa Editar horario en ese partido.</p><button>Guardar datos</button></form></div></details>'
+    return out
+
+
+def all_matches(t):
+    return [m for day in t.get("league",t.get("rounds",[])) for m in day]+[m for cup in t.get("cups",[]) for day in cup["rounds"] for m in day]
+
+
+def has_reports(c,tid,cup=None,r=None,i=None):
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='captain_reports'").fetchone():return False
+    if cup is None:return bool(c.execute("SELECT 1 FROM captain_reports WHERE tid=? LIMIT 1",(tid,)).fetchone())
+    return bool(c.execute("SELECT 1 FROM captain_reports WHERE tid=? AND cup=? AND r=? AND i=? LIMIT 1",(tid,cup,r,i)).fetchone())
+
+
+@router.post("/admin/relampagos/settings")
+async def update_tournament_settings(req:Request):
+    f=await form(req)
+    c=database()
+    try:
+        c.execute("BEGIN IMMEDIATE")
+        row=c.execute("SELECT payload FROM lightning_tournaments WHERE id=?",(f.get("id",""),)).fetchone()
+        if not row:return fail("Torneo no encontrado.")
+        t=json.loads(row[0]); name=f["name"].strip(); margin=int(f["margin"])
+        start=datetime.fromisoformat(f["date"]+"T"+f["start"])
+        close=datetime.fromisoformat(f["date"]+"T"+f["close"])
+        if not name or len(name)>100 or margin not in (7,10) or start.tzinfo or close.tzinfo or close>start:raise ValueError("Datos del torneo no válidos.")
+        old=datetime.fromisoformat(t["date"]+"T"+t["start"])
+        delta=start-old
+        if delta:
+            if any(m["score"] is not None for m in all_matches(t)) or has_reports(c,t["id"]):return fail("Hay resultados o reportes guardados. No se desplazará todo el torneo; edita el horario individual si lo necesitas.")
+            for m in all_matches(t):
+                m["time"]=(datetime.fromisoformat(m["time"])+delta).isoformat(timespec="minutes")
+        t.update(name=name,date=start.date().isoformat(),start=start.strftime("%H:%M"),close=close.strftime("%H:%M"),margin=margin)
+        c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(t,ensure_ascii=False),t["id"]))
+        c.commit()
+    except (ValueError,TypeError,KeyError) as e:return fail(str(e))
+    finally:c.close()
+    return RedirectResponse(admin_tournament_url(t["id"]),303)
+
+
+@router.post("/admin/relampagos/rename-team")
+async def rename_tournament_team(req:Request):
+    f=await form(req)
+    from captains import db as links_db
+    c=links_db()
+    try:
+        c.execute("BEGIN IMMEDIATE")
+        row=c.execute("SELECT payload FROM lightning_tournaments WHERE id=?",(f.get("id",""),)).fetchone()
+        if not row:return fail("Torneo no encontrado.")
+        t=json.loads(row[0]); old=f["team"]; new=f["name"].strip()
+        if old not in t["teams"] or not new or len(new)>100:return fail("Nombre de equipo no válido.")
+        key=lambda x:unicodedata.normalize("NFKC",x).casefold()
+        if any(other!=old and key(other)==key(new) for other in t["teams"]):return fail("Ya existe un equipo con ese nombre.")
+        replace=lambda items:[new if x==old else x for x in items]
+        for k in ("teams","seed"):
+            if k in t:t[k]=replace(t[k])
+        if t.get("groups"):t["groups"]=[replace(group) for group in t["groups"]]
+        for cup in t.get("cups",[]):
+            if "teams" in cup:cup["teams"]=replace(cup["teams"])
+        for m in all_matches(t):
+            for k in ("a","b","winner"):
+                if m.get(k)==old:m[k]=new
+        c.execute("UPDATE tournament_links SET team=? WHERE tournament=? AND team=?",(new,t["id"],old))
+        c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(t,ensure_ascii=False),t["id"]))
+        c.commit()
+    except (KeyError,ValueError) as e:return fail(str(e))
+    finally:c.close()
+    return RedirectResponse(admin_tournament_url(t["id"]),303)
+
+
+@router.post("/admin/relampagos/schedule")
+async def update_match_schedule(req:Request):
+    f=await form(req)
+    c=database()
+    try:
+        c.execute("BEGIN IMMEDIATE")
+        row=c.execute("SELECT payload FROM lightning_tournaments WHERE id=?",(f.get("id",""),)).fetchone()
+        if not row:return fail("Torneo no encontrado.")
+        t=json.loads(row[0]); cup,r,i=int(f["cup"]),int(f["round"]),int(f["match"])
+        if min(r,i)<0 or cup < -1:raise ValueError("Partido no válido.")
+        rounds=t["league"] if cup==-1 else (t["cups"][cup]["rounds"] if "league" in t else t["rounds"] if cup==0 else [])
+        m=rounds[r][i]
+        if f.get("version")!=result_version(m):return fail("El partido ha cambiado. Actualiza el panel antes de editar el horario.")
+        when=datetime.fromisoformat(f["time"])
+        if when.tzinfo or not m["a"] or not m["b"] or m.get("bye"):raise ValueError("Horario o partido no válido.")
+        value=when.isoformat(timespec="minutes")
+        if any(x is not m and x["time"][:16]==value and {x["a"],x["b"]}&{m["a"],m["b"]} for x in all_matches(t)):raise ValueError("Uno de los equipos ya tiene otro partido a esa hora.")
+        m["time"]=value
+        c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(t,ensure_ascii=False),t["id"]))
+        c.commit()
+    except (ValueError,IndexError,KeyError,TypeError) as e:return fail(str(e))
+    finally:c.close()
+    return RedirectResponse(admin_fixture_url(t["id"],cup,r,i),303)
+
+
 @router.get("/admin/relampagos",response_class=HTMLResponse)
-def admin_tournaments(req:Request):
+def admin_tournaments(req:Request,focus:str="",sync:str="",torneo:str=""):
     guard(req)
-    parts=['<p><a href="/admin">← Panel de control</a></p><h1>Relámpagos</h1><p>Organización y resultados · Clubes Pro</p><article><h2>Nuevo torneo</h2><p>Pega nombres o una lista de WhatsApp. Se buscarán coincidencias exactas en EA; las ambiguas se podrán vincular desde Capitanes. Se descartan los teléfonos. Se crean relámpagos del tamaño elegido en el orden de la lista: Gold, Bronze y Silver. Cada equipo juega tres jornadas antes de las eliminatorias.</p><form method="post" action="/admin/relampagos/create"><label>Nombre <input name="name" value="Relámpago" maxlength="100" required></label><label>Fecha <input type="date" name="date" required></label><label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label><label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required style="width:80px"></label><label>Margen <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label><label>Equipos por torneo <input type="number" name="group_size" min="4" max="128" step="2" placeholder="Automático"></label><label>Formato <select name="format"><option value="groups" selected>GRUPOS (8 equipos)</option><option value="1">Champions League</option><option value="2">Champions + Europa League</option><option value="3">Champions + Europa + Conference</option></select></label><textarea name="raw" maxlength="50000" style="width:100%;min-height:180px" placeholder="Pega aquí el mensaje con los equipos…" required></textarea><p id="import-info" style="width:100%;color:#e8c479"></p><button>Importar y generar liguilla</button></form></article>']
+    parts=[report_styles()+'<p><a href="/admin">← Panel de control</a></p><h1>Relámpagos</h1><p>Organización y resultados · Clubes Pro</p><article><h2>Nuevo torneo</h2><p>Pega nombres o una lista de WhatsApp. Se buscarán coincidencias exactas en EA; las ambiguas se podrán vincular desde Capitanes. Se descartan los teléfonos. Se crean relámpagos del tamaño elegido en el orden de la lista: Gold, Bronze y Silver. Cada equipo juega tres jornadas antes de las eliminatorias.</p><form method="post" action="/admin/relampagos/create"><label>Nombre <input name="name" value="Relámpago" maxlength="100" required></label><label>Fecha <input type="date" name="date" required></label><label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label><label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required style="width:80px"></label><label>Margen <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label><label>Equipos por torneo <input type="number" name="group_size" min="4" max="128" step="2" placeholder="Automático"></label><label>Formato <select name="format"><option value="groups" selected>GRUPOS (8 equipos)</option><option value="1">Champions League</option><option value="2">Champions + Europa League</option><option value="3">Champions + Europa + Conference</option></select></label><textarea name="raw" maxlength="50000" style="width:100%;min-height:180px" placeholder="Pega aquí el mensaje con los equipos…" required></textarea><p id="import-info" style="width:100%;color:#e8c479"></p><button>Importar y generar liguilla</button></form></article>']
     from captains import db as links_db
     c=links_db()
     try:
@@ -194,11 +326,12 @@ def admin_tournaments(req:Request):
     finally: c.close()
     for t in get_all():
         t["_ea_links"]={row[1]:row[2] for row in all_links if row[0]==t["id"]}
-        parts.append('<details class="admin-fold"><summary><div><strong>'+esc(t["name"])+'</strong><small>'+esc(t["date"])+' · '+str(len(t["teams"]))+' equipos</small></div></summary><div class="admin-fold-body">')
+        parts.append('<details class="admin-fold"'+(' open' if torneo==t['id'] or focus.startswith('fixture-'+t['id']+'-') else '')+'><summary><div><strong>'+esc(t["name"])+'</strong><small>'+esc(t["date"])+' · '+str(len(t["teams"]))+' equipos</small></div></summary><div class="admin-fold-body">')
         parts.append('<form method="post" action="/admin/relampagos/delete" onsubmit="return confirm(\'¿Eliminar definitivamente este relámpago y sus resultados?\')"><input type="hidden" name="id" value="'+esc(t["id"])+'"><button style="color:#ff7777">Eliminar relámpago</button></form>')
+        parts.append(tournament_settings(t))
         parts.append('<article style="border:1px solid #9d824a;border-radius:16px;padding:18px;margin:12px 0"><h3>Verificación de equipos EA · '+str(len(t["_ea_links"]))+'/'+str(len(t["teams"]))+'</h3>')
         for team in t["teams"]:
-            parts.append('<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px;border-bottom:1px solid #333"><strong>'+team_label(t,team)+'</strong><form method="get" action="/admin/relampagos/verify"><input type="hidden" name="id" value="'+esc(t["id"])+'"><input type="hidden" name="team" value="'+esc(team)+'"><button>Buscar en EA</button></form></div>')
+            parts.append('<div class="lt-team-row"><strong>'+team_label(t,team)+'</strong><form method="get" action="/admin/relampagos/verify">'+fields_html({"id":t["id"],"team":team})+'<button>Buscar equipo real en EA</button></form><form method="post" action="/admin/relampagos/rename-team">'+fields_html({"id":t["id"],"team":team})+'<input aria-label="Nombre visible de '+esc(team)+'" name="name" required maxlength="100" value="'+esc(team)+'"><button>Corregir nombre</button></form></div>')
         parts.append('</article>')
         if "league" in t:
             parts.append('<h3>Fase de liga · 3 jornadas</h3>')
@@ -210,14 +343,14 @@ def admin_tournaments(req:Request):
             if len(t["teams"])==8 and not t.get("groups") and not t["cups"] and all(m["score"] is None for day in t["league"] for m in day):
                 parts.append('<form method="post" action="/admin/relampagos/convert-groups"><input type="hidden" name="id" value="'+esc(t["id"])+'"><button>Convertir a 2 grupos de 4 (regenera cruces sin resultados)</button></form>')
             sections=[(chr(65+gi),set(g)) for gi,g in enumerate(t["groups"])] if t.get("groups") else [(None,set(t["teams"]))]
-            parts.append('<div style="display:grid;grid-template-columns:repeat('+str(len(sections))+',minmax(0,1fr));gap:16px;align-items:start;overflow-x:auto">')
+            parts.append('<div class="lt-admin-groups'+(' single' if len(sections)==1 else '')+'">')
             for label,members in sections:
                 parts.append('<section style="min-width:0;border:1px solid #554b35;border-radius:14px;padding:12px;background:rgba(15,24,39,.65)">')
                 if label: parts.append('<h3 style="padding:16px;background:#18263b;border-left:4px solid #e8c479;border-radius:10px;color:#e8c479">GRUPO '+label+' · 4 equipos</h3>')
                 for r,day in enumerate(t["league"]):
                     indexed=[(i,m) for i,m in enumerate(day) if m["a"] in members and m["b"] in members]
                     parts.append('<details class="admin-fold" open><summary><strong>Jornada '+str(r+1)+'</strong><span class="admin-count">'+str(sum(m["score"] is not None for i,m in indexed))+'/'+str(len(indexed))+'</span></summary><div class="admin-fold-body">')
-                    parts.extend(fixture(t,m,r,i,-1) for i,m in indexed)
+                    parts.extend(fixture(t,m,r,i,-1,focus,sync) for i,m in indexed)
                     parts.append('</div></details>')
                 parts.append('</section>')
             parts.append('</div>')
@@ -239,7 +372,7 @@ def admin_tournaments(req:Request):
             parts.append('<details class="admin-fold" open><summary><strong>'+esc(cup["name"])+('</strong><small>Campeón: '+esc(champion) if champion else '</strong><small>Eliminatorias')+'</small></summary><div class="admin-fold-body">')
             for r,matches in enumerate(cup["rounds"]):
                 parts.append('<details class="admin-fold" open><summary><strong>'+round_name(len(matches))+'</strong></summary><div class="admin-fold-body">')
-                parts.extend(fixture(t,m,r,i,c) for i,m in enumerate(matches))
+                parts.extend(fixture(t,m,r,i,c,focus,sync) for i,m in enumerate(matches))
                 parts.append('</div></details>')
             parts.append('</div></details>')
         parts.append('</div></details>')
@@ -373,7 +506,7 @@ async def record_result(req:Request):
         if editing:
             if f.get("version")!=result_version(m):
                 return fail("El resultado ha cambiado o ya estaba cerrado. Actualiza el panel y usa Editar resultado.")
-        elif m["winner"] or f.get("version"):
+        elif m["winner"] or (f.get("version") and f["version"]!=result_version(m)):
             return fail("El partido ha cambiado. Actualiza el panel.")
         a,b=int(f["a"]),int(f["b"])
         if not (0<=a<=99 and 0<=b<=99): raise ValueError("Marcador inválido.")
@@ -381,7 +514,7 @@ async def record_result(req:Request):
         if cup!=-1 and a==b and tie not in ("a","b"): raise ValueError("Indica el ganador del desempate.")
         if editing:
             if not correct_result(t,rounds,m,cup,r,i,a,b,tie,c):
-                return RedirectResponse("/admin/relampagos",303)
+                return RedirectResponse(admin_fixture_url(t["id"],cup,r,i),303)
         else:
             m["score"]=[a,b]
             m["source"]="Manual"
@@ -395,7 +528,7 @@ async def record_result(req:Request):
     except (ValueError,KeyError,IndexError) as e:
         return fail(str(e))
     finally: c.close()
-    return RedirectResponse("/admin/relampagos",303)
+    return RedirectResponse(admin_fixture_url(t["id"],cup,r,i),303)
 
 @router.post("/admin/relampagos/draw-pending")
 async def draw_pending(req:Request):
@@ -444,29 +577,30 @@ async def admin_search_match(req:Request):
         cup,r,i=int(f["cup"]),int(f["round"]),int(f["match"])
         if cup < -1 or r<0 or i<0: raise ValueError("Partido inválido.")
         t=next(t for t in get_all() if t["id"]==f["id"])
-        rounds=t["league"] if cup==-1 else t["cups"][cup]["rounds"]
+        rounds=t["league"] if cup==-1 else (t["cups"][cup]["rounds"] if "league" in t else t["rounds"] if cup==0 else [])
         m=rounds[r][i]
         if not m["a"] or not m["b"]: return fail("Partido pendiente de equipos.")
     except (ValueError,KeyError,IndexError,StopIteration):
         return fail("Partido no encontrado.")
-    await asyncio.to_thread(sync_once, (t["id"],m["a"],m["b"],m["time"]))
-    return RedirectResponse("/admin/relampagos",303)
+    status=await asyncio.to_thread(sync_once, (t["id"],m["a"],m["b"],m["time"]), True)
+    return RedirectResponse(admin_fixture_url(t["id"],cup,r,i,status),303)
 
 @router.get("/admin/relampagos/verify",response_class=HTMLResponse)
-def verify_team(req:Request,id:str,team:str,q:str=""):
+def verify_team(req:Request,id:str,team:str,q:str="",focus:str=""):
     guard(req)
     from captains import search
     t=next((x for x in get_all() if x["id"]==id and team in x["teams"]),None)
     if not t: return fail("Equipo no encontrado.")
     q=(q or team)[:80]
-    out='<p><a href="/admin/relampagos">← Relámpagos</a></p><h1>Verificar '+esc(team)+'</h1><form method="get"><input type="hidden" name="id" value="'+esc(id)+'"><input type="hidden" name="team" value="'+esc(team)+'"><input name="q" value="'+esc(q)+'"><button>Buscar</button></form>'
+    back=admin_tournament_url(id,focus)
+    out='<p><a href="'+esc(back)+'">← Relámpagos</a></p><h1>Verificar '+esc(team)+'</h1><form method="get"><input type="hidden" name="id" value="'+esc(id)+'"><input type="hidden" name="team" value="'+esc(team)+'"><input type="hidden" name="focus" value="'+esc(focus)+'"><input name="q" value="'+esc(q)+'"><button>Buscar</button></form>'
     try:
         results=search(q)
     except Exception:
         return page(out+'<p>EA no disponible. Inténtalo de nuevo.</p>')
     if not results: out+='<p>No se encontraron clubes. Prueba otro nombre.</p>'
     for cid,name in results:
-        out+='<article><strong>'+esc(name)+'</strong> · ID '+esc(cid)+'<form method="post" action="/admin/relampagos/verify"><input type="hidden" name="id" value="'+esc(id)+'"><input type="hidden" name="team" value="'+esc(team)+'"><input type="hidden" name="q" value="'+esc(q)+'"><input type="hidden" name="cid" value="'+esc(cid)+'"><button>Vincular este club</button></form></article>'
+        out+='<article><strong>'+esc(name)+'</strong> · ID '+esc(cid)+'<form method="post" action="/admin/relampagos/verify"><input type="hidden" name="id" value="'+esc(id)+'"><input type="hidden" name="team" value="'+esc(team)+'"><input type="hidden" name="q" value="'+esc(q)+'"><input type="hidden" name="cid" value="'+esc(cid)+'"><input type="hidden" name="focus" value="'+esc(focus)+'"><button>Vincular este club</button></form></article>'
     return page(out)
 
 @router.post("/admin/relampagos/verify")
@@ -483,10 +617,13 @@ async def verify_team_save(req:Request):
     c=links_db()
     try:
         with c:
+            c.execute("BEGIN IMMEDIATE")
+            row=c.execute("SELECT payload FROM lightning_tournaments WHERE id=?",(tid,)).fetchone()
+            if not row or team not in json.loads(row[0])["teams"]:return fail("El equipo ha cambiado. Vuelve a abrir el panel.")
             if c.execute("SELECT 1 FROM tournament_links WHERE tournament=? AND club_id=? AND team<>?",(tid,cid,team)).fetchone(): return fail("Club ya vinculado a otro equipo.")
             c.execute("INSERT INTO tournament_links VALUES(?,?,?) ON CONFLICT(tournament,team) DO UPDATE SET club_id=excluded.club_id",(tid,team,cid))
     finally: c.close()
-    return RedirectResponse("/admin/relampagos",303)
+    return RedirectResponse(admin_tournament_url(tid,f.get("focus","")),303)
 
 @router.post("/admin/relampagos/convert-groups")
 async def convert_groups(req:Request):
