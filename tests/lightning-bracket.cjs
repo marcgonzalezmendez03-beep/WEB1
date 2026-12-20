@@ -8,13 +8,14 @@ const base={id:'fixture-test',name:'Relámpago de prueba',date:'2026-12-19',star
 (async()=>{
 const browser=await chromium.launch({headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
 const page=await browser.newPage({viewport:{width:1440,height:1000}});
-let dataset=base, posted=[];
+let dataset=base, posted=[], isAdmin=true;
 await page.route('**/*',async r=>{
  const u=new URL(r.request().url());
  if(u.hostname!=='localhost'&&u.hostname!=='127.0.0.1')return r.abort();
  if(u.pathname==='/api/relampagos')return r.fulfill({json:{tournaments:[dataset]}});
  if(u.pathname.endsWith('/escudos'))return r.fulfill({json:{teams:{'Los Intocables':{club_id:'5360',urls:[]}}}});
- if(u.pathname.endsWith('/report-access'))return r.fulfill({json:{authenticated:true,admin:true,csrf:'test-csrf',allowed:['0/0/0','0/0/1','0/1/0']}});
+ if(u.pathname.endsWith('/report-access'))return r.fulfill({json:{authenticated:true,admin:isAdmin,csrf:'test-csrf',allowed:['0/0/0','0/0/1','0/1/0','-1/0/0','-1/0/1','-1/0/2','-1/0/3'],versions:isAdmin?{'0/0/0':'v','0/0/1':'v','0/1/0':'v','-1/0/0':'v','-1/0/1':'v','-1/0/2':'v','-1/0/3':'v'}:{}}});
+ if(u.pathname.endsWith('/reiniciar')){posted.push({url:u.pathname,body:r.request().postData()});dataset.league[0][0].reset_review=true;return r.fulfill({json:{status:'review',message:'Resultado abierto en revisión'}})}
  if(u.pathname.endsWith('/buscar')){posted.push({url:u.pathname,body:r.request().postData()});return r.fulfill({json:{status:'synced',message:'Partido sincronizado con EA'}})}
  if(u.pathname.startsWith('/api/'))return r.fulfill({json:u.pathname==='/api/auth/me'?{logged_in:true,username:'Test',is_admin:true}:{}});
  return r.continue();
@@ -60,5 +61,28 @@ assert.equal(await bracket.locator('.lt-sync-button').count(),0);
 assert.equal(await bracket.locator('a.lt-ko-match-link').count(),0);
 assert.equal(await bracket.locator('.lt-ko-card').count(),3);
 console.log('group placeholders do not create fake match links OK');
+dataset={...dataset,league:[[m(teams[0],teams[1],[1,0],null,'Manual'),m(teams[2],teams[3],[0,2],null,'EA'),m(teams[4],teams[5],[2,2],null,'EA'),m(teams[6],teams[7],[3,0],null,'EA')],[],[]],cups:[{name:'GRUPOS · Eliminatorias',teams:teams.slice(0,4),rounds}]};
+await page.setViewportSize({width:1440,height:1000});
+await page.reload();await page.getByRole('button',{name:'⚡ Relámpagos'}).click();await page.getByRole('button',{name:/Relámpago de prueba/}).click();
+const schedule=page.locator('.lt-schedule');
+await schedule.locator('.lt-reset-button').first().waitFor();
+assert.equal(await schedule.locator('.lt-schedule-match').count(),4);
+assert.equal(await schedule.locator('.lt-reset-button').count(),4);
+assert.equal(await schedule.locator('.lt-schedule-grid').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),2);
+await schedule.screenshot({path:'/tmp/ko-groups-desktop.png'});
+page.once('dialog',d=>d.accept());
+await schedule.getByRole('button',{name:'Reiniciar resultado Los Intocables contra Palmas United'}).click();
+await schedule.getByText('En revisión',{exact:true}).waitFor();
+assert.equal(await schedule.locator('.lt-reset-button').count(),3);
+assert.equal(posted.at(-1).body,'csrf=test-csrf&version=v&score=%5B1%2C0%5D');
+await page.setViewportSize({width:390,height:844});
+await schedule.screenshot({path:'/tmp/ko-groups-mobile.png'});
+assert.equal(await schedule.locator('.lt-schedule-grid').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),1);
+assert.equal(await schedule.evaluate(el=>el.scrollWidth-el.clientWidth),0);
+isAdmin=false;
+await page.reload();await page.getByRole('button',{name:'⚡ Relámpagos'}).click();await page.getByRole('button',{name:/Relámpago de prueba/}).click();
+await schedule.locator('.lt-sync-button').first().waitFor();
+assert.equal(await schedule.locator('.lt-reset-button').count(),0);
+console.log('group schedule, mobile and protected admin reset OK');
 await browser.close();
 })().catch(e=>{console.error(e);process.exit(1)});

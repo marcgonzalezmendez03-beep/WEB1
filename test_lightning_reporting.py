@@ -49,6 +49,58 @@ class ReportControls(unittest.TestCase):
     def raw(self,a='1',b='2',score=(3,1),mid='ea-1'):
         return {'matchId':mid,'timestamp':int((self.when.replace(tzinfo=captains.TZ)+timedelta(minutes=13)).timestamp()),'clubs':{a:{'goals':str(score[0]),'shots':'8'},b:{'goals':str(score[1]),'shots':'4'}}}
 
+    def reset(self,url=None):
+        url=url or self.url
+        key="/".join(url.split("/")[-3:])
+        access=self.admin.get("/api/relampagos/test/report-access").json()
+        return self.admin.post(url+"/reiniciar",data={"csrf":access["csrf"],"version":access["versions"][key]},headers={"Accept":"application/json"})
+
+    def test_creation_keeps_exact_custom_name_and_tier(self):
+        with patch.object(captains,"search",return_value=[]):
+            response=self.admin.post("/admin/relampagos/create",data={"raw":"\n".join("Club "+str(i) for i in range(1,9)),"name":"Mi RELÁMPAGO SILVER","tier":"Silver","date":"2026-12-25","start":"22:00","close":"19:00","interval":"20","format":"groups"},follow_redirects=False)
+        self.assertEqual(response.status_code,303)
+        found=[t for t in lightning.get_all() if t["id"]!="test"]
+        self.assertEqual(len(found),1)
+        self.assertEqual(found[0]["name"],"Mi RELÁMPAGO SILVER")
+        self.assertEqual(found[0]["tier"],"Silver")
+
+    def test_reset_admin_only_versioned_and_resync(self):
+        url=self.url[:-1]+"1"
+        before=self.read()
+        access=self.admin.get("/api/relampagos/test/report-access").json()
+        self.assertEqual(self.client.post(url+"/reiniciar",data={"csrf":self.csrf,"version":access["versions"]["-1/0/1"]}).status_code,401)
+        self.assertEqual(self.admin.post(url+"/reiniciar",data={"csrf":"invalid","version":access["versions"]["-1/0/1"]}).status_code,403)
+        self.assertEqual(self.admin.post(url+"/reiniciar",data={"csrf":access["csrf"],"version":"stale"}).status_code,409)
+        self.assertEqual(self.read(),before)
+        response=self.reset(url)
+        self.assertEqual(response.json()["status"],"reset")
+        after=self.read()
+        self.assertIsNone(after["league"][0][1]["score"])
+        self.assertTrue(after["league"][0][1]["reset_review"])
+        after["league"][0][1]=before["league"][0][1]
+        self.assertEqual(after,before)
+        with patch.object(captains,"ea",return_value=[self.raw("3","4",score=(2,1))]):
+            response=self.admin.post(url+"/buscar",data={"csrf":access["csrf"]},headers={"Accept":"application/json"})
+        self.assertEqual(response.json()["status"],"synced")
+        self.assertEqual(self.read()["league"][0][1]["score"],[2,1])
+        self.assertNotIn("reset_review",self.read()["league"][0][1])
+
+    def test_reset_protects_published_cups(self):
+        t=self.read()
+        for day in t["league"]:
+            for m in day:m.update(score=[1,0],source="Manual")
+        lightning.qualify(t)
+        with closing(lightning.database()) as c,c:
+            c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(t),"test"))
+        response=self.reset()
+        self.assertEqual(response.json()["status"],"review")
+        after=self.read()
+        self.assertEqual(after["cups"],t["cups"])
+        self.assertEqual(after["league"][0][0]["score"],[1,0])
+        self.assertTrue(after["league"][0][0]["reset_review"])
+        after["league"][0][0].pop("reset_review")
+        self.assertEqual(after,t)
+
     def test_captain_success_only_requested_fixture_and_stats(self):
         with patch.object(captains,'ea',return_value=[self.raw(),self.raw('3','4',mid='other')]) as ea:
             response=self.client.post(self.url+'/buscar',data={'csrf':self.csrf},follow_redirects=True)

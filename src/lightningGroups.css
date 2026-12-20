@@ -1,0 +1,48 @@
+/* Editorial matchday board: independent of the legacy fixture skin. */
+.li-lightning .lt-schedule{margin:34px 0 42px;color:#f7f9ff}
+.lt-schedule-heading{display:flex;justify-content:space-between;align-items:end;gap:12px;border-bottom:1px solid #ffffff20;padding:0 0 12px;margin-bottom:16px}
+.li-lightning .lt-schedule-heading h2{color:#f7f9ff;font-size:clamp(23px,3vw,34px);line-height:1.04;font-weight:900;letter-spacing:-.04em;margin:0}
+.lt-schedule-heading>span{font-size:11px;color:#a6b0c1;text-align:right}
+.lt-schedule-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}
+.lt-schedule-group{--group-accent:#e8c479;--group-ink:#312611;min-width:0;background:#101722;border:1px solid #ffffff18;overflow:hidden;border-radius:12px}
+.lt-schedule-group.group-b{--group-accent:#76ccdf;--group-ink:#0b2833}
+.lt-schedule-group-header{position:relative;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:17px 20px;isolation:isolate;border-bottom:3px solid var(--group-accent);background:linear-gradient(112deg,var(--group-ink),#111c31 90%)}
+.lt-schedule-group-header:after{content:"";position:absolute;inset:0;pointer-events:none;z-index:-1;background:repeating-linear-gradient(130deg,transparent 0 19px,#ffffff05 20px 21px)}
+.lt-schedule-group-header>div:first-child{display:flex;align-items:center;gap:12px;color:var(--group-accent)}
+.lt-group-heading{font-size:11px;font-weight:800;letter-spacing:.25em}
+.lt-schedule-group-header strong{font-size:52px;font-weight:950;line-height:.95;letter-spacing:-.07em}
+.lt-group-progress{display:grid;gap:7px;width:min(42%,140px);text-align:right;font-size:11px;color:#d4dfeb;font-variant-numeric:tabular-nums}
+.lt-group-progress>div{height:3px;background:#ffffff20}
+.lt-group-progress i{height:100%;display:block;background:var(--group-accent)}
+.li-lightning .lt-schedule-day{margin:0;padding:0;border:0;border-radius:0;background:transparent}
+.li-lightning .lt-schedule-day>summary{display:flex;align-items:center;gap:10px;padding:12px 15px;cursor:pointer;background:#ffffff04;border-bottom:1px solid #ffffff12;list-style:none;color:#edf2fc}
+.lt-schedule-day>summary::-webkit-details-marker{display:none}
+.lt-schedule-day>summary:after{content:"+";font-size:18px;color:var(--group-accent);margin-left:3px}
+.lt-schedule-day[open]>summary:after{content:"−"}
+.lt-day-number{font-variant-numeric:tabular-nums;color:var(--group-accent);font-size:18px;font-weight:900;letter-spacing:-.07em;border-right:1px solid #ffffff20;padding-right:10px}
+.lt-schedule-day>summary strong{font-size:13px;font-weight:800}
+.lt-schedule-day>summary small{margin-left:auto;color:#aab8ca;font-size:11px}
+.lt-schedule-match{position:relative;padding:15px 15px 10px;border-bottom:1px solid #ffffff10;background:linear-gradient(100deg,#152138 0%,#101722 50%,#152138 100%)}
+.lt-schedule-match:hover{background:linear-gradient(100deg,#1d304d,#121d2b 50%,#1d304d)}
+.lt-schedule-match.is-review{box-shadow:inset 3px 0 #e9af76}
+.lt-schedule-link{display:grid;grid-template-columns:minmax(0,1fr) minmax(75px,auto) minmax(0,1fr);align-items:center;gap:10px;color:#f8fbff!important;text-decoration:none!important}
+.lt-schedule-team{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:7px;min-width:0}
+.lt-schedule-team .lt-crest{width:clamp(34px,4vw,47px)!important;height:clamp(34px,4vw,47px)!important;object-fit:contain;filter:drop-shadow(0 3px 5px #0007)}
+.lt-schedule-team strong{font-size:clamp(11px,1.15vw,15px);font-weight:850;line-height:1.13;text-transform:uppercase;overflow-wrap:anywhere;letter-spacing:.01em}
+.lt-schedule-score{display:grid;justify-items:center;gap:5px;text-align:center;font-variant-numeric:tabular-nums}
+.lt-schedule-score time{font-size:10px;color:#a6b0c1;letter-spacing:.06em}
+.lt-schedule-score b{display:flex;align-items:center;gap:3px;font-size:27px;font-weight:950;line-height:1;letter-spacing:-.04em;color:var(--group-accent)}
+.lt-schedule-score b span{background:#090e18;border:1px solid #ffffff17;border-bottom-color:var(--group-accent);padding:6px 8px;min-width:33px;text-align:center;border-radius:4px}
+.lt-schedule-score b i{font-style:normal;font-size:19px;color:#758299}
+.lt-schedule-score small{font-size:9px;color:#a6b0c1;white-space:nowrap;line-height:1.2}
+.lt-schedule-match footer{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:12px;border-top:1px solid #ffffff0d;padding-top:7px}
+.lt-schedule-match footer>a{font-size:10px;color:#a7bacd!important;text-decoration:none!important}
+.lt-fixture-actions{display:flex;align-items:center;justify-content:flex-end;gap:5px;flex-wrap:wrap}
+.li-lightning .lt-fixture-actions .lt-sync-button,.li-lightning .lt-reset-button{position:static!important;padding:5px 8px!important;font-size:10px!important;line-height:1.15!important;min-height:25px;border-radius:4px!important;white-space:nowrap}
+.li-lightning .lt-reset-button{background:#372328!important;color:#ffb5bb!important;border:1px solid #98545d!important;cursor:pointer}
+.li-lightning .lt-reset-button:hover{background:#542d36!important}
+.lt-schedule-match .lt-sync-feedback{margin-top:8px}
+.li-lightning .lt-fixture-card>.lt-fixture-actions{position:absolute;top:6px;right:6px}
+@media(max-width:850px){.lt-schedule-grid{grid-template-columns:minmax(0,1fr)}.lt-schedule-team strong{font-size:14px}}
+@media(max-width:425px){.lt-schedule-heading>span{font-size:10px}.lt-schedule-match{padding:12px 9px 8px}.lt-schedule-link{gap:5px}.lt-schedule-team strong{font-size:11px}.lt-schedule-score b{font-size:22px}.lt-schedule-score b span{min-width:27px;padding:6px}.lt-schedule-team .lt-crest{width:38px!important;height:38px!important}.lt-schedule-group-header{padding:13px 15px}}
+.li-lightning .lt-ko-card-top>.lt-fixture-actions{flex-direction:row;align-items:center;justify-content:flex-end;flex-wrap:wrap}

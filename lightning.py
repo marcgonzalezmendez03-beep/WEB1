@@ -199,14 +199,14 @@ def edit_result_form(t,m,r,i,cup,opened=False):
 
 
 def fixture(t,m,r,i,cup,focus="",sync=""):
-    from captains import SYNC_MESSAGES
+    from captains import SYNC_MESSAGES, reset_form
     fid=fixture_id(t["id"],cup,r,i)
     score=m["score"]
-    text='<div class="admin-match lt-report" id="'+esc(fid)+'"><div class="lt-report-head"><div><strong>'+team_label(t,m["a"])+' — '+(team_label(t,m["b"]) if m["b"] else esc("Pase directo" if m["bye"] else "Pendiente"))+'</strong><small>'+esc(m["time"].replace("T"," "))+'</small></div><div class="score">'+(str(score[0])+' : '+str(score[1]) if score is not None else 'VS')+'<small>'+('EA verificado' if m.get('source')=='EA' else 'Manual' if score is not None else 'Pendiente')+'</small></div></div>'
+    text='<div class="admin-match lt-report" id="'+esc(fid)+'"><div class="lt-report-head"><div><strong>'+team_label(t,m["a"])+' — '+(team_label(t,m["b"]) if m["b"] else esc("Pase directo" if m["bye"] else "Pendiente"))+'</strong><small>'+esc(m["time"].replace("T"," "))+'</small></div><div class="score">'+(str(score[0])+' : '+str(score[1]) if score is not None else 'VS')+'<small>'+('En revisión' if m.get('reset_review') else 'EA verificado' if m.get('source')=='EA' else 'Manual' if score is not None else 'Pendiente')+'</small></div></div>'
     if m["winner"]:text+='<small>Clasifica: '+esc(m["winner"])+'</small>'
     if m["a"] and m["b"] and not m.get("bye"):
         fields={"id":t["id"],"cup":cup,"round":r,"match":i}
-        text+='<div class="lt-report-actions"><form method="post" action="/admin/relampagos/search-match" data-sync>'+fields_html(fields)+'<button>Sincronizar con EA</button></form><a href="/relampagos/partido/'+esc(t["id"])+'/'+str(cup)+'/'+str(r)+'/'+str(i)+'">Ver partido y estadísticas</a></div>'
+        text+='<div class="lt-report-actions"><form method="post" action="/admin/relampagos/search-match" data-sync>'+fields_html(fields)+'<button>Sincronizar con EA</button></form>'+reset_form(t,m,r,i,cup,True)+'<a href="/relampagos/partido/'+esc(t["id"])+'/'+str(cup)+'/'+str(r)+'/'+str(i)+'">Ver partido y estadísticas</a></div>'
         if focus==fid and sync in SYNC_MESSAGES:
             text+='<p role="status" class="lt-sync-notice'+(' ok' if sync in ('synced','already') else '')+'">'+esc(SYNC_MESSAGES[sync])+'</p>'
         text+=edit_result_form(t,m,r,i,cup,focus==fid and bool(sync) and sync not in ('synced','already'))
@@ -324,7 +324,7 @@ async def update_match_schedule(req:Request):
 @router.get("/admin/relampagos",response_class=HTMLResponse)
 def admin_tournaments(req:Request,focus:str="",sync:str="",torneo:str=""):
     guard(req)
-    parts=[report_styles()+'<p><a href="/admin">← Panel de control</a></p><h1>Relámpagos</h1><p>Organización y resultados · Clubes Pro</p><article><h2>Nuevo torneo</h2><p>Pega nombres o una lista de WhatsApp. Se buscarán coincidencias exactas en EA; las ambiguas se podrán vincular desde Capitanes. Se descartan los teléfonos. Se crean relámpagos del tamaño elegido en el orden de la lista: Gold, Bronze y Silver. Cada equipo juega tres jornadas antes de las eliminatorias.</p><form method="post" action="/admin/relampagos/create"><label>Nombre <input name="name" value="Relámpago" maxlength="100" required></label><label>Fecha <input type="date" name="date" required></label><label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label><label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required style="width:80px"></label><label>Margen <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label><label>Equipos por torneo <input type="number" name="group_size" min="4" max="128" step="2" placeholder="Automático"></label><label>Formato <select name="format"><option value="groups" selected>GRUPOS (8 equipos)</option><option value="1">Champions League</option><option value="2">Champions + Europa League</option><option value="3">Champions + Europa + Conference</option></select></label><textarea name="raw" maxlength="50000" style="width:100%;min-height:180px" placeholder="Pega aquí el mensaje con los equipos…" required></textarea><p id="import-info" style="width:100%;color:#e8c479"></p><button>Importar y generar liguilla</button></form></article>']
+    parts=[report_styles()+'<p><a href="/admin">← Panel de control</a></p><h1>Relámpagos</h1><p>Organización y resultados · Clubes Pro</p><article><h2>Nuevo torneo</h2><p>Pega nombres o una lista de WhatsApp. Se buscarán coincidencias exactas en EA; las ambiguas se podrán vincular desde Capitanes. Se descartan los teléfonos. Elige la categoría y escribe el nombre que quieras. Si creas varios torneos a la vez se numerarán. Cada equipo juega tres jornadas antes de las eliminatorias.</p><form method="post" action="/admin/relampagos/create"><label>Categoría <select name="tier" onchange="this.form.elements.name.value=\'RELÁMPAGO \'+this.value.toUpperCase()"><option>Gold</option><option>Silver</option><option>Bronze</option></select></label><label>Nombre <input name="name" value="RELÁMPAGO GOLD" maxlength="100" required></label><label>Fecha <input type="date" name="date" required></label><label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label><label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required style="width:80px"></label><label>Margen <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label><label>Equipos por torneo <input type="number" name="group_size" min="4" max="128" step="2" placeholder="Automático"></label><label>Formato <select name="format"><option value="groups" selected>GRUPOS (8 equipos)</option><option value="1">Champions League</option><option value="2">Champions + Europa League</option><option value="3">Champions + Europa + Conference</option></select></label><textarea name="raw" maxlength="50000" style="width:100%;min-height:180px" placeholder="Pega aquí el mensaje con los equipos…" required></textarea><p id="import-info" style="width:100%;color:#e8c479"></p><button>Importar y generar liguilla</button></form></article>']
     parts.append('<article><h2>Crear relámpago modificado</h2><p>Importa una foto de copia o pega las jornadas exactas sin sorteo.</p><a href="/admin/relampagos/modificado" style="display:inline-block;background:#e7c780;color:#17130a;border-radius:30px;padding:12px 20px;font-weight:750">Crear relámpago modificado</a></article>')
     from captains import db as links_db
     c=links_db()
@@ -417,14 +417,14 @@ async def create_tournament(req:Request):
         batch=secrets.token_hex(8)
         tournaments=[]
         for i,group in enumerate(groups):
-            tier=["Gold","Bronze","Silver"][i%3]
+            tier=f.get("tier","Gold")
+            if tier not in ("Gold","Silver","Bronze"): raise ValueError("Categoría inválida.")
             seed=list(group);secrets.SystemRandom().shuffle(seed)
-            tournaments.append(dict(id=secrets.token_hex(8),batch=batch,group_number=i+1,tier=tier,name=f"{name} {i+1} — {tier}",date=f["date"],start=f["start"],close=f["close"],teams=group,league=league_schedule(group,start,interval),cups=[],sizes=[4] if group_mode else cup_sizes(len(group),int(f.get("format","3"))),seed=seed,interval=interval,margin=10 if f.get("margin")=="10" else 7))
+            tournaments.append(dict(id=secrets.token_hex(8),batch=batch,group_number=i+1,tier=tier,name=name if len(groups)==1 else f"{name} {i+1}",date=f["date"],start=f["start"],close=f["close"],teams=group,league=league_schedule(group,start,interval),cups=[],sizes=[4] if group_mode else cup_sizes(len(group),int(f.get("format","3"))),seed=seed,interval=interval,margin=10 if f.get("margin")=="10" else 7))
             if group_mode:
                 t=tournaments[-1]
                 t["groups"]=[seed[:4],seed[4:]]
                 t["format"]="groups"
-                t["name"]=name+" — GRUPOS"
                 a,b=[league_schedule(g,start,interval) for g in t["groups"]]
                 t["league"]=[x+y for x,y in zip(a,b)]
     except (ValueError,KeyError) as e:
@@ -521,7 +521,7 @@ async def record_result(req:Request):
         tie=f.get("tie")
         if cup!=-1 and a==b and tie not in ("a","b"): raise ValueError("Indica el ganador del desempate.")
         if editing:
-            if not correct_result(t,rounds,m,cup,r,i,a,b,tie,c):
+            if not correct_result(t,rounds,m,cup,r,i,a,b,tie,c) and not m.get("reset_review"):
                 return RedirectResponse(admin_fixture_url(t["id"],cup,r,i),303)
         else:
             m["score"]=[a,b]
@@ -531,6 +531,10 @@ async def record_result(req:Request):
             else:
                 m["winner"]=m["a"] if a>b or (a==b and tie=="a") else m["b"]
                 advance(rounds)
+        if m.pop("reset_review",False):
+            m.pop("reset_previous_score",None)
+            m["source"]="Manual"
+            m.pop("ea_stats",None);m.pop("ea_players",None)
         c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(t,ensure_ascii=False),t["id"]))
         c.commit()
     except (ValueError,KeyError,IndexError) as e:
@@ -550,7 +554,7 @@ async def draw_pending(req:Request):
         if not can_draw_pending(t): return fail("Disponible a partir de las 23:30.")
         for day in t.get("league",[]):
             for m in day:
-                if m["score"] is None and m["a"] and m["b"]:
+                if m["score"] is None and m["a"] and m["b"] and not m.get("reset_review"):
                     m["score"]=[0,0]
                     m["source"]="admin_draw"
         if "league" in t:

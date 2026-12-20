@@ -167,7 +167,9 @@ def manual_tournament(f):
     groups=bool(group_members["A"] or group_members["B"])
     if groups and group_members["LIGA"]:raise ValueError("No mezcles LIGA con los grupos A/B.")
     teams=group_members["A"]+group_members["B"] if groups else group_members["LIGA"]
-    t=dict(id=secrets.token_hex(8),name=name,teams=teams,seed=list(teams),date=start.date().isoformat(),start=start.strftime("%H:%M"),close=close.strftime("%H:%M"),interval=interval,margin=10 if f.get("margin")=="10" else 7,league=rounds,cups=[],sizes=[4] if groups else cup_sizes(len(teams),int(f.get("format","1"))))
+    tier=f.get("tier","Gold")
+    if tier not in ("Gold","Silver","Bronze"):raise ValueError("Categoría inválida.")
+    t=dict(id=secrets.token_hex(8),name=name,tier=tier,teams=teams,seed=list(teams),date=start.date().isoformat(),start=start.strftime("%H:%M"),close=close.strftime("%H:%M"),interval=interval,margin=10 if f.get("margin")=="10" else 7,league=rounds,cups=[],sizes=[4] if groups else cup_sizes(len(teams),int(f.get("format","1"))))
     if groups:t.update(groups=[group_members["A"],group_members["B"]],format="groups")
     validate(t,{})
     qualify(t)
@@ -314,7 +316,7 @@ def editor():
     <article><h2>Recuperar desde una foto</h2><p>Sube el PNG original descargado de «Generar foto» o su copia JSON. Recupera los horarios, grupos, resultados, eliminatorias y vínculos EA. Las capturas o imágenes reenviadas pueden perder los datos; en ese caso usa el formulario inferior.</p>
     <form method="post" action="/admin/relampagos/importar-copia" enctype="multipart/form-data">'''+hidden+'''<input type="file" name="file" accept=".png,.json" required><button>Revisar copia</button></form></article>
     <article><h2>Introducir jornadas a medida</h2><p>Una línea por partido. Escribe A o B para dos grupos de cuatro; LIGA para una liguilla única. Puedes dejar el marcador vacío.</p>
-    <form method="post" action="/admin/relampagos/previsualizar">'''+hidden+'''<label>Nombre <input name="name" value="Relámpago" maxlength="100" required></label>
+    <form method="post" action="/admin/relampagos/previsualizar">'''+hidden+'''<label>Categoría <select name="tier" onchange="this.form.elements.name.value='RELÁMPAGO '+this.value.toUpperCase()"><option>Gold</option><option>Silver</option><option>Bronze</option></select></label><label>Nombre <input name="name" value="RELÁMPAGO GOLD" maxlength="100" required></label>
     <label>Fecha <input type="date" name="date" required></label><label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label>
     <label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required></label>
     <label>Margen EA <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label>
