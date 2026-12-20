@@ -69,6 +69,22 @@ class PostgreSQLCurrent(unittest.TestCase):
                 # Reconnect without bootstrap environment: no reimport, no rollback of writes.
                 with patch.dict(os.environ,{"SQLITE_MIGRATION_SNAPSHOT_ID":""}):
                     self.assertEqual(lightning.get_all(),[current])
+                # Export and restore a real PNG-backed tournament on the restricted PostgreSQL role.
+                from lightning_recovery import csrf
+                import io
+                from PIL import Image
+                from lightning_recovery import BACKUP_FIELD
+                png=report.admin.get("/admin/relampagos/"+current["id"]+"/copia.png")
+                self.assertEqual(png.status_code,200)
+                with Image.open(io.BytesIO(png.content)) as im:
+                    backup=im.info[BACKUP_FIELD]
+                self.assertEqual(report.admin.post("/admin/relampagos/delete",data={"id":current["id"]},follow_redirects=False).status_code,303)
+                self.assertEqual(report.admin.post("/admin/relampagos/confirmar-copia",data={"backup":backup,"csrf":csrf(),"mode":"restore"},follow_redirects=False).status_code,303)
+                restored=lightning.get_all()[0]
+                self.assertEqual(restored["league"],current["league"])
+                self.assertEqual(restored["restored_from"],current["id"])
+                with closing(captains.db()) as c:
+                    self.assertEqual(c.execute("SELECT COUNT(*) FROM tournament_links").fetchone()[0],8)
                 # Confirm that modern manual-edit paths using sqlite_master execute on PG.
                 with closing(captains.db()) as c:
                     self.assertIsNotNone(c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='captain_reports'").fetchone())
