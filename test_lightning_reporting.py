@@ -109,6 +109,76 @@ class ReportControls(unittest.TestCase):
         self.assertEqual(self.read()['league'][0][1]['score'],[7,0])
         self.assertEqual(self.read()['league'][0][1]['source'],'EA')
 
+    def test_public_crest_lookup_only_uses_linked_ids_and_cache(self):
+        rows={
+            '1':{'clubId':1,'teamId':100,'customKit':{'selectedKitType':'1','crestAssetId':99090123}},
+            '2':{'clubId':999,'teamId':20},
+            '3':{'teamId':333,'customKit':{'selectedKitType':'0','crestAssetId':'https://invalid.test/logo.png'}},
+        }
+        with patch.dict(captains._CREST_CACHE,{},clear=True),patch.object(captains,'ea',return_value=rows) as ea:
+            response=self.client.get('/api/relampagos/test/escudos')
+            self.assertEqual(response.status_code,200)
+            result=response.json()['teams']
+            self.assertEqual(result['A'],{'club_id':'1','urls':[captains.CREST_CDN+'99090123.png',captains.CREST_CDN+'100.png']})
+            self.assertEqual(result['B']['urls'],[])
+            self.assertEqual(result['C']['urls'],[captains.CREST_CDN+'333.png'])
+            self.assertEqual(result['D']['urls'],[])
+            self.assertEqual(self.client.get('/api/relampagos/test/escudos').json(),response.json())
+            ea.assert_called_once_with('clubs/info',{'clubIds':'1,2,3,4,5,6,7,8'})
+        self.assertEqual(self.read(),self.t)
+        detail=self.client.get(self.url)
+        self.assertIn('data-lt-team="A"',detail.text)
+        self.assertIn('data-lt-team="B"',detail.text)
+
+    def test_inline_access_is_scoped_to_authorized_fixtures(self):
+        endpoint='/api/relampagos/test/report-access'
+        admin=self.admin.get(endpoint).json()
+        self.assertTrue(admin['admin']);self.assertEqual(len(admin['allowed']),12)
+        self.assertIn('-1/0/1',admin['allowed'])
+        self.assertEqual(admin['csrf'],admin_panel.signature('captain-form:admin'))
+        cap=self.client.get(endpoint).json()
+        self.assertFalse(cap['admin']);self.assertTrue(cap['authenticated'])
+        self.assertEqual(set(cap['allowed']),{'-1/0/0','-1/1/0','-1/2/0'})
+        self.assertEqual(cap['csrf'],self.csrf)
+        self.client.cookies.clear()
+        anonymous=self.client.get(endpoint).json()
+        self.assertFalse(anonymous['authenticated']);self.assertEqual(anonymous['allowed'],[])
+        self.assertIsNone(anonymous['csrf'])
+        self.assertEqual(self.admin.post(self.url+'/buscar',data={'csrf':'invalid'},headers={'Accept':'application/json'}).status_code,403)
+        self.assertEqual(self.client.post(self.url+'/buscar',data={'csrf':self.csrf},headers={'Accept':'application/json'}).status_code,403)
+
+    def test_inline_admin_can_verify_delayed_manual_result(self):
+        url='/relampagos/partido/test/-1/0/1/buscar';csrf=admin_panel.signature('captain-form:admin')
+        correct=self.raw('3','4',score=(7,0),mid='late-official')
+        correct['timestamp']+=35*60
+        different=self.raw('3','4',score=(2,0),mid='different-game')
+        with patch.object(captains,'ea',return_value=[correct,different]):
+            response=self.admin.post(url,data={'csrf':csrf},headers={'Accept':'application/json'})
+        self.assertEqual(response.json()['status'],'synced')
+        expected=copy.deepcopy(self.t)
+        expected['league'][0][1].update(source='EA',ea_match_id='late-official',ea_stats={'Tiros':[8,4]})
+        self.assertEqual(self.read(),expected)
+
+    def test_inline_admin_ambiguous_or_different_does_not_change_results(self):
+        url='/relampagos/partido/test/-1/0/1/buscar';csrf=admin_panel.signature('captain-form:admin')
+        one=self.raw('3','4',score=(7,0),mid='one');one['timestamp']+=35*60
+        two=dict(one,matchId='two',timestamp=one['timestamp']+60)
+        with patch.object(captains,'ea',return_value=[one,two]):
+            response=self.admin.post(url,data={'csrf':csrf},headers={'Accept':'application/json'})
+        self.assertEqual(response.json()['status'],'ambiguous')
+        self.assertEqual(self.read(),self.t)
+        with patch.object(captains,'ea',return_value=[self.raw('3','4',score=(2,0))]):
+            response=self.admin.post(url,data={'csrf':csrf},headers={'Accept':'application/json'})
+        self.assertEqual(response.json()['status'],'different')
+        self.assertEqual(self.read(),self.t)
+
+    def test_captain_pending_search_does_not_widen_time_window(self):
+        raw=self.raw();raw['timestamp']+=35*60
+        with patch.object(captains,'ea',return_value=[raw]):
+            response=self.client.post(self.url+'/buscar',data={'csrf':self.csrf},headers={'Accept':'application/json'})
+        self.assertEqual(response.json()['status'],'not_found')
+        self.assertEqual(self.read(),self.t)
+
     def test_settings_rename_and_schedule_only_edit_database(self):
         # A played match is retained exactly except its explicitly corrected display name.
         fields={'id':'test','team':'C','name':'Club C'}

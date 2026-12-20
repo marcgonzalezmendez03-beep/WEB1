@@ -140,11 +140,17 @@ def public_tournaments():
 def can_draw_pending(t):
     return datetime.now(ZoneInfo("Europe/Madrid")) >= datetime.fromisoformat(t["date"]+"T23:30").replace(tzinfo=ZoneInfo("Europe/Madrid"))
 
+def crest_placeholder(tid,team):
+    if not team:return ""
+    initials="".join(x[0] for x in str(team).split()[:2]).upper() or "–"
+    return '<span class="lt-server-crest" aria-hidden="true" data-lt-tid="'+esc(tid)+'" data-lt-team="'+esc(team)+'"><span>'+esc(initials)+'</span></span>'
+
+
 def team_label(t,name):
     if not name: return esc("Pendiente")
     cid=t.get("_ea_links",{}).get(name)
     if not cid: return esc(name)+' <span style="color:#aaa;font-size:11px">EA pendiente</span>'
-    return esc(name)+' <span title="Club vinculado a EA · ID '+esc(cid)+'" style="color:#75d99b;font-size:11px">✓ EA</span>'
+    return crest_placeholder(t["id"],name)+esc(name)+' <span title="Club vinculado a EA · ID '+esc(cid)+'" style="color:#75d99b;font-size:11px">✓ EA</span>'
 
 def result_version(m):
     # Prevent a stale admin form from silently overwriting a newer correction.
@@ -167,12 +173,12 @@ def fields_html(fields):
 
 def report_styles():
     return """<style>
-    .lt-admin-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}.lt-admin-groups.single{grid-template-columns:minmax(0,1fr)}
+    .lt-server-crest{display:inline-flex;width:24px;height:24px;align-items:center;justify-content:center;vertical-align:middle;margin-right:6px;border-radius:50%;border:1px solid #ffffff20;background:#ffffff08;color:#aab8ca;font-size:9px;font-weight:800;flex-shrink:0}.lt-server-crest img{width:100%;height:100%;object-fit:contain;display:block}.lt-server-crest:has(img){border:0;background:transparent}.lt-hero-teams .lt-server-crest{display:flex;width:62px;height:62px;margin:0 auto 8px;font-size:18px}.lt-admin-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}.lt-admin-groups.single{grid-template-columns:minmax(0,1fr)}
     .admin-match.lt-report{display:block;min-width:0;scroll-margin-top:16px}.lt-report-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center}.lt-report-head .score{text-align:right}.lt-report-head small{display:block}
     .lt-report-actions{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin-top:12px}.lt-report-actions form{justify-content:flex-start}.lt-report-actions button,.lt-report-actions a,.lt-manual summary{font-size:13px;font-weight:750;padding:9px 12px;border-radius:8px;line-height:1.35}.lt-report-actions a,.lt-manual summary{background:#242933;color:#e8c479;border:1px solid #e8c47955;cursor:pointer;display:inline-block}.lt-manual{margin-top:9px}.lt-report .lt-manual summary{padding:9px 12px;list-style:none}.lt-report .lt-manual summary::after{content:none}.lt-manual form{margin-top:10px;justify-content:flex-start!important}.lt-manual label{display:flex;flex-direction:column;gap:4px;min-width:0;overflow-wrap:anywhere;flex:1 1 115px}.lt-manual input[type=number]{width:100%;max-width:100px}.lt-manual form button{white-space:normal}.lt-lookup{font-size:12px!important}.lt-sync-notice{margin:12px 0;padding:12px;background:#302819;border:1px solid #d5b36c66;border-radius:9px;color:#ffe1a0}.lt-sync-notice.ok{background:#153126;color:#9be5ae;border-color:#469f62}.lt-match-score{font-variant-numeric:tabular-nums;white-space:nowrap}.lt-report [disabled]{opacity:.6;cursor:wait}.lt-team-links{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.lt-team-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid #ffffff15}.lt-team-row strong{flex:1 1 140px;overflow-wrap:anywhere}.lt-team-row form{flex:1 1 240px}.lt-team-row input{min-width:0;flex:1}.lt-hero-teams{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:10px;align-items:center}.lt-hero-teams h2{overflow-wrap:anywhere;margin:0;font-size:clamp(16px,3vw,26px)}
     @media(max-width:850px){.lt-admin-groups{grid-template-columns:minmax(0,1fr)}}
     @media(max-width:480px){.lt-report-actions>*{max-width:100%}.lt-report-actions a,.lt-report-actions button{white-space:normal}.lt-report-head{gap:7px}.lt-report .score{font-size:17px}.lt-hero-teams{gap:6px}}
-    </style><script>document.addEventListener('submit',e=>{const f=e.target;if(!f.matches('form[data-sync]'))return;const b=f.querySelector('button');if(b){b.disabled=true;b.textContent='Buscando partido en EA…';b.setAttribute('aria-busy','true')}});</script>"""
+    </style><script>document.addEventListener('submit',e=>{const f=e.target;if(!f.matches('form[data-sync]'))return;const b=f.querySelector('button');if(b){b.disabled=true;b.textContent='Buscando partido en EA…';b.setAttribute('aria-busy','true')}});document.addEventListener('DOMContentLoaded',()=>{const cache=new Map();const load=tid=>{if(!cache.has(tid))cache.set(tid,fetch('/api/relampagos/'+encodeURIComponent(tid)+'/escudos').then(r=>r.ok?r.json():{}).catch(()=>({})));return cache.get(tid)};const show=async node=>{const data=await load(node.dataset.ltTid),team=data.teams?.[node.dataset.ltTeam];if(!team||!Array.isArray(team.urls)||!team.urls.length)return;const fallback=node.firstElementChild,im=document.createElement('img');let i=0;im.alt='';im.onload=()=>{fallback.hidden=true};im.onerror=()=>{i++;if(i<team.urls.length)im.src=team.urls[i];else{im.remove();fallback.hidden=false}};node.append(im);im.src=team.urls[0]};const nodes=document.querySelectorAll('.lt-server-crest[data-lt-tid]');if('IntersectionObserver' in window){const obs=new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){obs.unobserve(entry.target);show(entry.target)}});nodes.forEach(n=>obs.observe(n))}else nodes.forEach(show)});</script>"""
 
 
 def edit_result_form(t,m,r,i,cup,opened=False):

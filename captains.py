@@ -1,5 +1,5 @@
 """Captain accounts, EA links and tournament synchronization."""
-import asyncio, html, json, os, re, secrets, sqlite3, hmac
+import asyncio, html, json, os, re, secrets, sqlite3, hmac, time, threading
 from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -7,9 +7,9 @@ from zoneinfo import ZoneInfo
 from urllib.parse import urlencode, parse_qs
 from urllib.request import Request as URLRequest, urlopen
 from fastapi import APIRouter, Request, HTTPException
-from fastapi.responses import RedirectResponse
-from admin_panel import conn, guard, page, session_user, hash_password, signature
-from lightning import database, get_all, qualify, advance, result_version, admin_fixture_url, edit_result_form, report_styles
+from fastapi.responses import RedirectResponse, JSONResponse
+from admin_panel import conn, guard, page, session_user, hash_password, signature, authorized
+from lightning import database, get_all, qualify, advance, result_version, admin_fixture_url, edit_result_form, report_styles, crest_placeholder
 router=APIRouter()
 TZ=ZoneInfo("Europe/Madrid")
 def esc(v): return html.escape(str(v if v is not None else ""),quote=True)
@@ -35,6 +35,82 @@ def search(q):
         name=row.get("clubName") or row.get("name")
         if cid.isdigit() and name:results[cid]=str(name)
     return list(results.items())[:30]
+# EA public club metadata is fetched by the linked club ID, never by fuzzy name.
+# Cache only the official crest candidates per ID; no tournament payload writes.
+CREST_CDN="https://eafc24.content.easports.com/fifa/fltOnlineAssets/24B23FDE-7835-41C2-87A2-F453DFDB2E82/2024/fcweb/crests/256x256/l"
+_CREST_CACHE={}
+_CREST_LOCK=threading.Lock()
+
+
+def crest_candidates(row):
+    if not isinstance(row,dict):return []
+    kit=row.get("customKit") if isinstance(row.get("customKit"),dict) else {}
+    team=row.get("teamId");custom=kit.get("crestAssetId")
+    ids=[custom,team] if str(kit.get("selectedKitType"))=="1" else [team,custom]
+    valid=[]
+    for value in [row.get("TEAM"),*ids]:
+        value=str(value or "")
+        if re.fullmatch(r"[0-9]{1,12}",value) and int(value)>0 and value not in valid:valid.append(value)
+    return [CREST_CDN+v+".png" for v in valid]
+
+
+def cached_crests(ids):
+    ids=list(dict.fromkeys(str(cid) for cid in ids if re.fullmatch(r"[0-9]{1,15}",str(cid))))
+    if not ids:return {}
+    with _CREST_LOCK:
+        now=time.monotonic()
+        missing=[cid for cid in ids if cid not in _CREST_CACHE or _CREST_CACHE[cid][0]<=now]
+        # Batch to avoid one EA request per club and never refresh on every 5-second standings poll.
+        for start in range(0,len(missing),20):
+            batch=missing[start:start+20];rows={}
+            try:
+                raw=ea("clubs/info",{"clubIds":",".join(batch)})
+                if isinstance(raw,dict):
+                    for cid in batch:
+                        if isinstance(raw.get(cid),dict):rows[cid]=raw[cid]
+                elif isinstance(raw,list):
+                    for row in raw:
+                        if isinstance(row,dict) and str(row.get("clubId")) in batch:rows[str(row["clubId"])]=row
+            except Exception:
+                # Preserve previously obtained badges during EA outages; retry later.
+                pass
+            for cid in batch:
+                row=rows.get(cid,{})
+                urls=crest_candidates(row) if str(row.get("clubId",cid))==cid else []
+                if urls:_CREST_CACHE[cid]=(now+900,urls)
+                else:_CREST_CACHE[cid]=(now+60,_CREST_CACHE.get(cid,(0,[]))[1])
+        return {cid:_CREST_CACHE.get(cid,(0,[]))[1] for cid in ids}
+
+
+def tournament_crests(links):
+    crests=cached_crests(links.values())
+    return {team:{"club_id":str(cid),"urls":crests.get(str(cid),[])} for team,cid in links.items()}
+
+
+@router.get("/api/relampagos/{tid}/escudos")
+def lightning_crests(tid:str):
+    with closing(db()) as c:
+        if not c.execute("SELECT 1 FROM lightning_tournaments WHERE id=?",(tid,)).fetchone():raise HTTPException(404)
+        links={row["team"]:row["club_id"] for row in c.execute("SELECT team,club_id FROM tournament_links WHERE tournament=?",(tid,))}
+    return JSONResponse({"teams":tournament_crests(links)},headers={"Cache-Control":"public, max-age=30"})
+
+
+def tournament_phases(t):
+    return ([(-1,t["league"])] if "league" in t else [(0,t.get("rounds",[]))])+[(ci,cup["rounds"]) for ci,cup in enumerate(t.get("cups",[]))]
+
+
+@router.get("/api/relampagos/{tid}/report-access")
+def report_access(req:Request,tid:str):
+    admin=authorized(req);u="admin" if admin else session_user(req)
+    with closing(db()) as c:
+        row=c.execute("SELECT payload FROM lightning_tournaments WHERE id=?",(tid,)).fetchone()
+        if not row:raise HTTPException(404)
+        t=json.loads(row[0]);club=c.execute("SELECT club_id FROM captain_links WHERE username=? AND approved=1",(u,)).fetchone() if u and not admin else None
+        teams={r[0] for r in c.execute("SELECT team FROM tournament_links WHERE tournament=? AND club_id=?",(tid,club[0]))} if club else set()
+    allowed=[f"{ci}/{r}/{i}" for ci,rounds in tournament_phases(t) for r,day in enumerate(rounds) for i,m in enumerate(day) if m.get("a") and m.get("b") and not m.get("bye") and (admin or (m.get("score") is None and (m["a"] in teams or m["b"] in teams)))]
+    return JSONResponse({"authenticated":bool(u),"admin":admin,"allowed":allowed,"csrf":signature("captain-form:"+u) if allowed and u else None},headers={"Cache-Control":"no-store"})
+
+
 def user(req):
     u=session_user(req)
     if not u or u=="admin": raise HTTPException(401,"Inicia sesión como capitán")
@@ -321,12 +397,30 @@ def sync_fixture(snapshot,m,links,cache,now,explicit=False,verify_existing=False
     rows=(cache[a] or [])+(cache[b] or [])
     interval=min(120,max(10,int(snapshot.get("interval",20))))
     matches=candidates(rows,a,b,when,margin,interval)
+    extended=bool(existing and explicit and verify_existing and m.get("source")!="EA")
+    if extended:
+        # The scheduled hour is not always the actual kickoff. For an admin's
+        # explicit verification of an already-entered result, widen the window
+        # but require the same two linked clubs AND the same saved score.
+        margin=60
+        nearby=candidates(rows,a,b,when,margin,interval)
+        exact=[(mid,score) for mid,score in nearby if score==m["score"]]
+        if m.get("ea_match_id"):exact=[x for x in exact if x[0]==m["ea_match_id"]]
+        if not exact:
+            if nearby:return "different"
+            return "unavailable" if cache[a] is None or cache[b] is None else "not_found"
+        matches=exact
     if not matches:return "unavailable" if cache[a] is None or cache[b] is None else "not_found"
     if len(matches)!=1:return "ambiguous"
     mid,score=matches[0]
     for other in fixtures(snapshot):
         if other is m or {other["a"],other["b"]}!={m["a"],m["b"]}:continue
-        if any(match_id==mid for match_id,_ in candidates(rows,a,b,scheduled_time(other["time"]),margin,interval)):
+        other_score=other.get("score")
+        if extended and other_score is not None:
+            if other["a"]!=m["a"]:other_score=list(reversed(other_score))
+            if other_score!=score and other.get("ea_match_id")!=mid:continue
+        other_margin=margin if extended and other_score is not None else min(10,max(7,int(snapshot.get("margin",7))))
+        if any(match_id==mid for match_id,_ in candidates(rows,a,b,scheduled_time(other["time"]),other_margin,interval)):
             return "ambiguous"
     stats=matched_stats(rows,mid,a,b,score,when,margin,interval)
     players=matched_players(rows,mid,a,b,score,when,margin,interval)
@@ -420,7 +514,7 @@ def match_center(req:Request,tid:str,cup:int,r:int,i:int,sync:str=""):
     s=report_styles()+'<p><a href="/">← Volver a la web</a>'
     if admin:s+=' · <a href="'+esc(admin_fixture_url(tid,cup,r,i))+'">Volver al panel de este partido</a>'
     elif u:s+=' · <a href="/perfil">Mis partidos</a>'
-    s+='</p><article style="border:1px solid #d6ad5c;padding:24px;text-align:center;background:radial-gradient(ellipse at top,#45371e,#111318 70%)"><small style="color:#e4bd70">⚡ '+esc(t["name"])+' · '+esc(phase)+'</small><p>'+esc(m["time"].replace("T"," · "))+' · Hora de Madrid</p><div class="lt-hero-teams"><h2>'+esc(m["a"] or "Pendiente")+'</h2><strong class="lt-match-score" style="font-size:clamp(24px,6vw,48px)">'+esc(score)+'</strong><h2>'+esc(m["b"] or "Pendiente")+'</h2></div><p>'+esc(("Verificado por EA" if m.get("source")=="EA" else "Resultado manual confirmado") if m["score"] is not None else "Pendiente de resultado")+'</p></article>'
+    s+='</p><article style="border:1px solid #d6ad5c;padding:24px;text-align:center;background:radial-gradient(ellipse at top,#45371e,#111318 70%)"><small style="color:#e4bd70">⚡ '+esc(t["name"])+' · '+esc(phase)+'</small><p>'+esc(m["time"].replace("T"," · "))+' · Hora de Madrid</p><div class="lt-hero-teams"><h2>'+crest_placeholder(tid,m["a"])+esc(m["a"] or "Pendiente")+'</h2><strong class="lt-match-score" style="font-size:clamp(24px,6vw,48px)">'+esc(score)+'</strong><h2>'+crest_placeholder(tid,m["b"])+esc(m["b"] or "Pendiente")+'</h2></div><p>'+esc(("Verificado por EA" if m.get("source")=="EA" else "Resultado manual confirmado") if m["score"] is not None else "Pendiente de resultado")+'</p></article>'
     if m.get("source")=="EA":
         s+='<article><h2>Estadísticas del partido · EA</h2><p>ID del partido: '+esc(m.get("ea_match_id") or "No disponible")+'</p>'
         stats=m.get("ea_stats") or {}
@@ -494,7 +588,10 @@ async def search_match(req:Request,tid:str,cup:int,r:int,i:int):
         t,m,rounds,u,admin,side,links=match_context(c,req,tid,cup,r,i)
         if not (admin or side):raise HTTPException(403)
     await form(req,u)
+    json_requested="application/json" in req.headers.get("accept","")
     if not admin and m["score"] is not None:
+        if json_requested:return JSONResponse({"status":"changed","message":"Este resultado ya está confirmado. Contacta con el administrador."})
         return RedirectResponse(f"/relampagos/partido/{tid}/{cup}/{r}/{i}",303)
     status=await asyncio.to_thread(sync_once,(tid,m["a"],m["b"],m["time"]),admin)
+    if json_requested:return JSONResponse({"status":status,"message":SYNC_MESSAGES.get(status,SYNC_MESSAGES["changed"])},headers={"Cache-Control":"no-store"})
     return RedirectResponse(f"/relampagos/partido/{tid}/{cup}/{r}/{i}?sync={status}#reportes",303)
