@@ -8,3 +8,18 @@ Before redeploying, back up the running SQLite database using sqlite3.Connection
 4. Verify permissions, deploy, create a test account and tournament, restart, and verify both still exist. Back up regularly.
 
 The database includes users, captain links, tournament links, tournament payloads, reports, EA match IDs, roster state, portraits and match history. A persistent volume is not itself a backup. Do not commit the database or secrets to GitHub. If the previous container was deleted, its temporary data may be unrecoverable.
+
+## PostgreSQL cutover (Northflank)
+Use the existing private PostgreSQL addon. Upload a consistent SQLite snapshot to
+`public.intocables_sqlite_snapshots(snapshot_id, sha256, payload)` using the
+SQLite online backup API; verify SQLite integrity and re-read the stored bytes
+to verify their checksum. Keep the existing service running until this succeeds.
+
+Configure the service with `DATABASE_URL` (or the addon's inherited
+`POSTGRES_URI`), `REQUIRE_POSTGRES=1`, and the verified
+`SQLITE_MIGRATION_SNAPSHOT_ID` for the first deployment. Never commit credentials.
+The app restores into its isolated `intocables_app` PostgreSQL schema, checks
+every imported row and commits a migration marker atomically. Later restarts
+reuse the migrated PostgreSQL data rather than restoring the original snapshot.
+The app refuses startup if PostgreSQL is required but missing or the initial
+backup cannot be validated. Keep the Postgres addon backed up after cutover.

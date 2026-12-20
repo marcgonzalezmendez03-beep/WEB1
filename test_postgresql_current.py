@@ -1,0 +1,75 @@
+"""Integration test against a disposable PostgreSQL service, not production."""
+import hashlib
+import json
+import os
+import sqlite3
+import tempfile
+import unittest
+import uuid
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+
+import admin_panel
+import captains
+import database
+import lightning
+import test_lightning_reporting
+
+@unittest.skipUnless(os.getenv("TEST_DATABASE_URL"), "requires disposable PostgreSQL")
+class PostgreSQLCurrent(unittest.TestCase):
+    def test_import_restore_and_tournament_reporting(self):
+        import psycopg
+        from psycopg import sql
+        url=os.environ["TEST_DATABASE_URL"]
+        schema="intocables_ci_"+uuid.uuid4().hex[:12]
+        snapshot="ci-"+uuid.uuid4().hex
+        report=test_lightning_reporting.ReportControls("test_admin_verifies_same_manual_result_but_not_different")
+        with patch.dict(os.environ,{"DATABASE_URL":"","POSTGRES_URI":"","REQUIRE_POSTGRES":"0"}):
+            report.setUp()
+            self.addCleanup(report.doCleanups)
+            with closing(admin_panel.conn()) as c,c:
+                c.execute("INSERT INTO roster_portraits VALUES(?,?)",("test-portrait",b"\x00\x01\xff"))
+                captains.report_table(c)
+            with closing(sqlite3.connect(admin_panel.DB)) as c, tempfile.TemporaryDirectory() as folder:
+                target=Path(folder)/"backup.sqlite3"
+                with closing(sqlite3.connect(target)) as dst:
+                    c.backup(dst)
+                payload=target.read_bytes()
+        with psycopg.connect(url) as raw:
+            raw.execute("CREATE TABLE IF NOT EXISTS public.intocables_sqlite_snapshots (snapshot_id TEXT PRIMARY KEY, sha256 TEXT NOT NULL, payload BYTEA NOT NULL)")
+            raw.execute("INSERT INTO public.intocables_sqlite_snapshots VALUES(%s,%s,%s)",(snapshot,hashlib.sha256(payload).hexdigest(),payload))
+        try:
+            with patch.dict(os.environ,{"DATABASE_URL":url,"REQUIRE_POSTGRES":"1","INTOCABLES_PG_SCHEMA":schema,"SQLITE_MIGRATION_SNAPSHOT_ID":snapshot}):
+                self.assertEqual(lightning.get_all(),[report.t])
+                self.assertEqual(report.client.get("/api/relampagos").status_code,200)
+                with closing(captains.db()) as c:
+                    self.assertEqual(c.execute("SELECT COUNT(*) FROM tournament_links").fetchone()[0],8)
+                    self.assertEqual(c.execute("SELECT image FROM roster_portraits WHERE id=?",("test-portrait",)).fetchone()[0],b"\x00\x01\xff")
+                fields=dict(report.fields,match=1)
+                with patch.object(captains,"ea",return_value=[report.raw("3","4",score=(7,0))]):
+                    resp=report.admin.post("/admin/relampagos/search-match",data=fields,follow_redirects=True)
+                self.assertIn("Partido sincronizado con EA",resp.text)
+                current=lightning.get_all()[0]
+                self.assertEqual(current["league"][0][1]["score"],[7,0])
+                self.assertEqual(current["league"][0][1]["source"],"EA")
+                self.assertEqual(current["league"][0][0],report.t["league"][0][0])
+                # Reconnect without bootstrap environment: no reimport, no rollback of writes.
+                with patch.dict(os.environ,{"SQLITE_MIGRATION_SNAPSHOT_ID":""}):
+                    self.assertEqual(lightning.get_all(),[current])
+                # Confirm that modern manual-edit paths using sqlite_master execute on PG.
+                with closing(captains.db()) as c:
+                    self.assertIsNotNone(c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='captain_reports'").fetchone())
+        finally:
+            with psycopg.connect(url) as raw:
+                raw.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema)))
+                raw.execute("DELETE FROM public.intocables_sqlite_snapshots WHERE snapshot_id=%s",(snapshot,))
+
+    def test_fail_closed(self):
+        with patch.dict(os.environ,{"DATABASE_URL":"","POSTGRES_URI":"","REQUIRE_POSTGRES":"1"}):
+            with self.assertRaises(RuntimeError):
+                database.connect(":memory:")
+
+if __name__=="__main__":
+    unittest.main()
+

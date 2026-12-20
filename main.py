@@ -26,6 +26,13 @@ async def periodic_sync():
 
 @asynccontextmanager
 async def lifespan(app):
+    # Do not expose an empty or partially migrated website if persistence is configured.
+    if os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URI") or os.getenv("REQUIRE_POSTGRES")=="1":
+        from admin_panel import conn
+        def verify_database():
+            c=conn()
+            c.close()
+        await asyncio.to_thread(verify_database)
     task = asyncio.create_task(periodic_sync())
     match_task = asyncio.create_task(periodic_matches())
     career_task = asyncio.create_task(periodic_career())

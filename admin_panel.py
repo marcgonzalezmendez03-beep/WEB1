@@ -229,7 +229,8 @@ def classify_pending(c):
 
 def conn():
     Path(DB).parent.mkdir(parents=True,exist_ok=True)
-    c=sqlite3.connect(DB, timeout=30)
+    from database import connect
+    c=connect(DB)
     c.execute("PRAGMA busy_timeout=30000")
     c.execute("PRAGMA synchronous=FULL")
     c.row_factory=sqlite3.Row
