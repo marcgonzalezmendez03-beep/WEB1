@@ -24,6 +24,10 @@ class PostgreSQLCurrent(unittest.TestCase):
         url=os.environ["TEST_DATABASE_URL"]
         schema="intocables_ci_"+uuid.uuid4().hex[:12]
         snapshot="ci-"+uuid.uuid4().hex
+        role="intocables_ci_role_"+uuid.uuid4().hex[:8]
+        role_password=uuid.uuid4().hex
+        from psycopg.conninfo import make_conninfo
+        app_url=make_conninfo(url,user=role,password=role_password)
         report=test_lightning_reporting.ReportControls("test_admin_verifies_same_manual_result_but_not_different")
         with patch.dict(os.environ,{"DATABASE_URL":"","POSTGRES_URI":"","NF_INTOCABLES_DB_POSTGRES_URI":"","REQUIRE_POSTGRES":"0"}):
             report.setUp()
@@ -41,8 +45,14 @@ class PostgreSQLCurrent(unittest.TestCase):
             raw.execute("INSERT INTO public.intocables_sqlite_snapshots VALUES(%s,%s,%s)",(snapshot,hashlib.sha256(payload).hexdigest(),payload))
             raw.execute("CREATE TABLE IF NOT EXISTS public.intocables_migration_plan (id INTEGER PRIMARY KEY CHECK(id=1), snapshot_id TEXT NOT NULL)")
             raw.execute("INSERT INTO public.intocables_migration_plan VALUES(1,%s)",(snapshot,))
+            raw.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(sql.Identifier(role),sql.Literal(role_password)))
+            raw.execute(sql.SQL("CREATE SCHEMA {} AUTHORIZATION {}").format(sql.Identifier(schema),sql.Identifier(role)))
+            raw.execute(sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(sql.Identifier(role)))
+            raw.execute(sql.SQL("GRANT SELECT ON public.intocables_sqlite_snapshots, public.intocables_migration_plan TO {}").format(sql.Identifier(role)))
         try:
-            with patch.dict(os.environ,{"DATABASE_URL":"","POSTGRES_URI":"","NF_INTOCABLES_DB_POSTGRES_URI":url,"REQUIRE_POSTGRES":"1","INTOCABLES_PG_SCHEMA":schema,"SQLITE_MIGRATION_SNAPSHOT_ID":""}):
+            with patch.dict(os.environ,{"DATABASE_URL":"","POSTGRES_URI":"","NF_INTOCABLES_DB_POSTGRES_URI":app_url,"REQUIRE_POSTGRES":"1","INTOCABLES_PG_SCHEMA":schema,"SQLITE_MIGRATION_SNAPSHOT_ID":""}):
+                with psycopg.connect(app_url) as raw:
+                    self.assertFalse(raw.execute("SELECT has_database_privilege(current_user,current_database(),'CREATE')").fetchone()[0])
                 self.assertEqual(lightning.get_all(),[report.t])
                 self.assertEqual(report.client.get("/api/relampagos").status_code,200)
                 with closing(captains.db()) as c:
@@ -67,6 +77,8 @@ class PostgreSQLCurrent(unittest.TestCase):
                 raw.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema)))
                 raw.execute("DELETE FROM public.intocables_migration_plan WHERE snapshot_id=%s",(snapshot,))
                 raw.execute("DELETE FROM public.intocables_sqlite_snapshots WHERE snapshot_id=%s",(snapshot,))
+                raw.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(role)))
+                raw.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))
 
     def test_fail_closed(self):
         with patch.dict(os.environ,{"DATABASE_URL":"","POSTGRES_URI":"","NF_INTOCABLES_DB_POSTGRES_URI":"","REQUIRE_POSTGRES":"1"}):

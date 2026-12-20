@@ -92,7 +92,10 @@ def connect(path):
     raw = psycopg.connect(url, connect_timeout=10, row_factory=row_factory)
     try:
         raw.execute("SELECT pg_advisory_xact_lock(726271)")
-        raw.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(schema)))
+        # On Northflank the pre-provisioned schema is owned by the application
+        # role, which intentionally has no CREATE privilege on the database.
+        if not raw.execute("SELECT 1 FROM pg_namespace WHERE nspname=%s", (schema,)).fetchone():
+            raw.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
         raw.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(schema)))
         restore_backup(raw)
     except Exception:
