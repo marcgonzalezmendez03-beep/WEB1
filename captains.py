@@ -60,25 +60,27 @@ def cached_crests(ids):
     with _CREST_LOCK:
         now=time.monotonic()
         missing=[cid for cid in ids if cid not in _CREST_CACHE or _CREST_CACHE[cid][0]<=now]
-        # Batch to avoid one EA request per club and never refresh on every 5-second standings poll.
-        for start in range(0,len(missing),20):
-            batch=missing[start:start+20];rows={}
+        # The real EA clubs/info endpoint rejects comma-separated clubIds
+        # (HTTP 400). Query each linked ID once, in bounded parallelism,
+        # caching results so the standings poll does not repeatedly call EA.
+        def fetch_one(cid):
             try:
-                raw=ea("clubs/info",{"clubIds":",".join(batch)})
+                raw=ea("clubs/info",{"clubIds":cid})
                 if isinstance(raw,dict):
-                    for cid in batch:
-                        if isinstance(raw.get(cid),dict):rows[cid]=raw[cid]
+                    row=raw.get(cid,{})
                 elif isinstance(raw,list):
-                    for row in raw:
-                        if isinstance(row,dict) and str(row.get("clubId")) in batch:rows[str(row["clubId"])]=row
+                    row=next((x for x in raw if isinstance(x,dict) and str(x.get("clubId"))==cid),{})
+                else:row={}
+                if isinstance(row,dict) and str(row.get("clubId",cid))==cid:
+                    return crest_candidates(row)
             except Exception:
-                # Preserve previously obtained badges during EA outages; retry later.
                 pass
-            for cid in batch:
-                row=rows.get(cid,{})
-                urls=crest_candidates(row) if str(row.get("clubId",cid))==cid else []
-                if urls:_CREST_CACHE[cid]=(now+900,urls)
-                else:_CREST_CACHE[cid]=(now+60,_CREST_CACHE.get(cid,(0,[]))[1])
+            return []
+        if missing:
+            with ThreadPoolExecutor(max_workers=min(4,len(missing))) as pool:
+                for cid,urls in zip(missing,pool.map(fetch_one,missing)):
+                    if urls:_CREST_CACHE[cid]=(now+900,urls)
+                    else:_CREST_CACHE[cid]=(now+60,_CREST_CACHE.get(cid,(0,[]))[1])
         return {cid:_CREST_CACHE.get(cid,(0,[]))[1] for cid in ids}
 
 

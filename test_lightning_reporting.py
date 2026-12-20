@@ -115,7 +115,12 @@ class ReportControls(unittest.TestCase):
             '2':{'clubId':999,'teamId':20},
             '3':{'teamId':333,'customKit':{'selectedKitType':'0','crestAssetId':'https://invalid.test/logo.png'}},
         }
-        with patch.dict(captains._CREST_CACHE,{},clear=True),patch.object(captains,'ea',return_value=rows) as ea:
+        def provider(path,params):
+            self.assertEqual(path,'clubs/info')
+            cid=params['clubIds']
+            self.assertTrue(cid.isdigit(), 'EA rejects multi-ID queries')
+            return {cid:rows[cid]} if cid in rows else {}
+        with patch.dict(captains._CREST_CACHE,{},clear=True),patch.object(captains,'ea',side_effect=provider) as ea:
             response=self.client.get('/api/relampagos/test/escudos')
             self.assertEqual(response.status_code,200)
             result=response.json()['teams']
@@ -124,7 +129,8 @@ class ReportControls(unittest.TestCase):
             self.assertEqual(result['C']['urls'],[captains.CREST_CDN+'333.png'])
             self.assertEqual(result['D']['urls'],[])
             self.assertEqual(self.client.get('/api/relampagos/test/escudos').json(),response.json())
-            ea.assert_called_once_with('clubs/info',{'clubIds':'1,2,3,4,5,6,7,8'})
+            self.assertEqual(ea.call_count,8)
+            self.assertEqual({call.args[1]['clubIds'] for call in ea.call_args_list},set(map(str,range(1,9))))
         self.assertEqual(self.read(),self.t)
         detail=self.client.get(self.url)
         self.assertIn('data-lt-team="A"',detail.text)
