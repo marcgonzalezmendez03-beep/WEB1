@@ -10,7 +10,7 @@ from datetime import datetime
 from fastapi import Request, HTTPException
 from fastapi.responses import Response, RedirectResponse, HTMLResponse
 from PIL import Image, ImageDraw, ImageFont, PngImagePlugin
-from lightning import router, esc, form, fail, match, qualify, cup_sizes, standings, group_tables, all_matches, round_name, admin_tournament_url
+from lightning import router, esc, form, fail, match, qualify, cup_sizes, standings, group_tables, all_matches, round_name, admin_tournament_url, creation_date_field
 from admin_panel import guard, page, signature
 
 LIMIT = 900_000
@@ -317,7 +317,7 @@ def editor():
     <form method="post" action="/admin/relampagos/importar-copia" enctype="multipart/form-data">'''+hidden+'''<input type="file" name="file" accept=".png,.json" required><button>Revisar copia</button></form></article>
     <article><h2>Introducir jornadas a medida</h2><p>Una línea por partido. Escribe A o B para dos grupos de cuatro; LIGA para una liguilla única. Puedes dejar el marcador vacío.</p>
     <form method="post" action="/admin/relampagos/previsualizar">'''+hidden+'''<label>Categoría <select name="tier" onchange="this.form.elements.name.value='RELÁMPAGO '+this.value.toUpperCase()"><option>Gold</option><option>Silver</option><option>Bronze</option></select></label><label>Nombre <input name="name" value="RELÁMPAGO GOLD" maxlength="100" required></label>
-    <label>Fecha <input type="date" name="date" required></label><label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label>
+    '''+creation_date_field()+'''<label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label>
     <label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required></label>
     <label>Margen EA <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label>
     <label>Copas (solo LIGA) <select name="format"><option value="1">Champions</option><option value="2">Champions + Europa</option><option value="3">Champions + Europa + Conference</option></select></label>
@@ -419,3 +419,4 @@ async def confirm_backup(req:Request):
         return RedirectResponse(admin_tournament_url(t["id"]),303)
     except (ValueError,TypeError,KeyError,IndexError) as e:return fail("No se pudo publicar: "+str(e))
     finally:c.close()
+

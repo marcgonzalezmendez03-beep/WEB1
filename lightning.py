@@ -129,6 +129,29 @@ def get_all():
 def esc(x):
     return html.escape(str(x),quote=True)
 
+def creation_date_field(today=None):
+    """Choose a Madrid-local calendar day without typing it; retain an ISO date for the API."""
+    today=today or datetime.now(ZoneInfo("Europe/Madrid")).date()
+    weekdays=("lunes","martes","miércoles","jueves","viernes","sábado","domingo")
+    months=("enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre")
+    options=[]
+    for offset in range(31):
+        day=today+timedelta(days=offset)
+        prefix="Hoy · " if offset==0 else "Mañana · " if offset==1 else ""
+        label=f"{prefix}{weekdays[day.weekday()]} {day.day} de {months[day.month-1]}"
+        if day.year!=today.year:label+=f" de {day.year}"
+        options.append(f'<option value="{day.isoformat()}">{esc(label)}</option>')
+    return ('<div class="lt-create-date" style="max-width:100%;display:flex;flex-wrap:wrap;gap:8px;align-items:center">'
+            '<label data-date-quick hidden>Fecha del torneo <select aria-label="Elige el día del torneo" style="max-width:100%;min-width:0">'
+            +''.join(options)+'<option value="other">Otra fecha…</option></select></label>'
+            '<label data-date-custom>Fecha <input type="date" name="date" required value="'+today.isoformat()+'"></label></div>'
+            """<script>(()=>{const box=document.currentScript.previousElementSibling,quick=box.querySelector('[data-date-quick]'),custom=box.querySelector('[data-date-custom]'),select=quick.querySelector('select'),date=custom.querySelector('input');
+            function sync(){const listed=Array.from(select.options).some(option=>option.value===date.value);select.value=listed?date.value:'other';custom.hidden=listed;}
+            quick.hidden=false;sync();
+            select.addEventListener('change',()=>{if(select.value==='other'){custom.hidden=false;date.focus();return;}date.value=select.value;sync();});
+            date.addEventListener('change',sync);})();</script>""")
+
+
 def round_name(n):
     return {1:"Final",2:"Semifinales",4:"Cuartos de final",8:"Octavos de final",16:"Dieciseisavos",32:"Ronda de 64",64:"Ronda de 128"}.get(n,"Ronda")
 
@@ -324,7 +347,7 @@ async def update_match_schedule(req:Request):
 @router.get("/admin/relampagos",response_class=HTMLResponse)
 def admin_tournaments(req:Request,focus:str="",sync:str="",torneo:str=""):
     guard(req)
-    parts=[report_styles()+'<p><a href="/admin">← Panel de control</a></p><h1>Relámpagos</h1><p>Organización y resultados · Clubes Pro</p><article><h2>Nuevo torneo</h2><p>Pega nombres o una lista de WhatsApp. Se buscarán coincidencias exactas en EA; las ambiguas se podrán vincular desde Capitanes. Se descartan los teléfonos. Elige la categoría y escribe el nombre que quieras. Si creas varios torneos a la vez se numerarán. Cada equipo juega tres jornadas antes de las eliminatorias.</p><form method="post" action="/admin/relampagos/create"><label>Categoría <select name="tier" onchange="this.form.elements.name.value=\'RELÁMPAGO \'+this.value.toUpperCase()"><option>Gold</option><option>Silver</option><option>Bronze</option></select></label><label>Nombre <input name="name" value="RELÁMPAGO GOLD" maxlength="100" required></label><label>Fecha <input type="date" name="date" required></label><label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label><label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required style="width:80px"></label><label>Margen <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label><label>Equipos por torneo <input type="number" name="group_size" min="4" max="128" step="2" placeholder="Automático"></label><label>Formato <select name="format"><option value="groups" selected>GRUPOS (8 equipos)</option><option value="1">Champions League</option><option value="2">Champions + Europa League</option><option value="3">Champions + Europa + Conference</option></select></label><textarea name="raw" maxlength="50000" style="width:100%;min-height:180px" placeholder="Pega aquí el mensaje con los equipos…" required></textarea><p id="import-info" style="width:100%;color:#e8c479"></p><button>Importar y generar liguilla</button></form></article>']
+    parts=[report_styles()+'<p><a href="/admin">← Panel de control</a></p><h1>Relámpagos</h1><p>Organización y resultados · Clubes Pro</p><article><h2>Nuevo torneo</h2><p>Pega nombres o una lista de WhatsApp. Se buscarán coincidencias exactas en EA; las ambiguas se podrán vincular desde Capitanes. Se descartan los teléfonos. Elige la categoría y escribe el nombre que quieras. Si creas varios torneos a la vez se numerarán. Cada equipo juega tres jornadas antes de las eliminatorias.</p><form method="post" action="/admin/relampagos/create"><label>Categoría <select name="tier" onchange="this.form.elements.name.value=\'RELÁMPAGO \'+this.value.toUpperCase()"><option>Gold</option><option>Silver</option><option>Bronze</option></select></label><label>Nombre <input name="name" value="RELÁMPAGO GOLD" maxlength="100" required></label>'+creation_date_field()+'<label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label><label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required style="width:80px"></label><label>Margen <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label><label>Equipos por torneo <input type="number" name="group_size" min="4" max="128" step="2" placeholder="Automático"></label><label>Formato <select name="format"><option value="groups" selected>GRUPOS (8 equipos)</option><option value="1">Champions League</option><option value="2">Champions + Europa League</option><option value="3">Champions + Europa + Conference</option></select></label><textarea name="raw" maxlength="50000" style="width:100%;min-height:180px" placeholder="Pega aquí el mensaje con los equipos…" required></textarea><p id="import-info" style="width:100%;color:#e8c479"></p><button>Importar y generar liguilla</button></form></article>']
     parts.append('<article><h2>Crear relámpago modificado</h2><p>Importa una foto de copia o pega las jornadas exactas sin sorteo.</p><a href="/admin/relampagos/modificado" style="display:inline-block;background:#e7c780;color:#17130a;border-radius:30px;padding:12px 20px;font-weight:750">Crear relámpago modificado</a></article>')
     from captains import db as links_db
     c=links_db()
@@ -385,7 +408,7 @@ def admin_tournaments(req:Request,focus:str="",sync:str="",torneo:str=""):
             parts.append('</div></details>')
         parts.append('</div></details>')
     parts.append(r"""<script>
-    (()=>{const f=document.querySelector('form[action="/admin/relampagos/create"]'),raw=f.elements.raw,info=document.getElementById('import-info');function update(){const v=raw.value,date=v.match(/(?:^|[^\d])(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})(?!\d)/m);if(date)f.elements.date.value=date[3]+'-'+date[2].padStart(2,'0')+'-'+date[1].padStart(2,'0');for(const line of v.split(/\r?\n/)){const m=line.match(/(?:^|[^\d])([01]?\d|2[0-3]):([0-5]\d)(?!\d)/);if(!m)continue;const time=m[1].padStart(2,'0')+':'+m[2];if(/cierr|cerr|inscripci/i.test(line))f.elements.close.value=time;else if(/inicio|hora|⏰|🕙|🕒/i.test(line))f.elements.start.value=time;}const names=v.split(/\r?\n/).map(l=>l.trim()).filter(l=>!/^([📲☎📞])/u.test(l)&&!/\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}|\b\d{1,2}:\d{2}\b/.test(l)).map(l=>l.replace(/^\s*(?:\d{1,3}\s*[-–—.):]|[•●*.-])\s*/,"").split("📲")[0].replace(/(?:\+34[\s.-]*)?[6789](?:[\s.-]*\d){8}/g,"").trim()).filter(l=>/\p{L}/u.test(l));const n=new Set(names.map(l=>l.normalize("NFKC").toLowerCase())).size;const size=Number(f.elements.group_size.value||n);info.textContent=n+' entradas detectadas · '+(!Number.isInteger(size)||size<4||size>128||size%2?'Tamaño inválido.':n%size?'Faltan '+(size-n%size)+' equipos para completar el último grupo.':(n/size)+' relámpagos de '+size+' equipos.');}raw.addEventListener('input',update);f.elements.group_size.addEventListener('input',update);})();
+    (()=>{const f=document.querySelector('form[action="/admin/relampagos/create"]'),raw=f.elements.raw,info=document.getElementById('import-info');let lastImportedDate='';function update(){const v=raw.value,date=v.match(/(?:^|[^\d])(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})(?!\d)/m);if(date){const iso=date[3]+'-'+date[2].padStart(2,'0')+'-'+date[1].padStart(2,'0');if(iso!==lastImportedDate){const field=f.elements.date,old=field.value;field.value=iso;if(!field.value)field.value=old;else field.dispatchEvent(new Event('change',{bubbles:true}));lastImportedDate=iso;}}else lastImportedDate='';for(const line of v.split(/\r?\n/)){const m=line.match(/(?:^|[^\d])([01]?\d|2[0-3]):([0-5]\d)(?!\d)/);if(!m)continue;const time=m[1].padStart(2,'0')+':'+m[2];if(/cierr|cerr|inscripci/i.test(line))f.elements.close.value=time;else if(/inicio|hora|⏰|🕙|🕒/i.test(line))f.elements.start.value=time;}const names=v.split(/\r?\n/).map(l=>l.trim()).filter(l=>!/^([📲☎📞])/u.test(l)&&!/\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}|\b\d{1,2}:\d{2}\b/.test(l)).map(l=>l.replace(/^\s*(?:\d{1,3}\s*[-–—.):]|[•●*.-])\s*/,"").split("📲")[0].replace(/(?:\+34[\s.-]*)?[6789](?:[\s.-]*\d){8}/g,"").trim()).filter(l=>/\p{L}/u.test(l));const n=new Set(names.map(l=>l.normalize("NFKC").toLowerCase())).size;const size=Number(f.elements.group_size.value||n);info.textContent=n+' entradas detectadas · '+(!Number.isInteger(size)||size<4||size>128||size%2?'Tamaño inválido.':n%size?'Faltan '+(size-n%size)+' equipos para completar el último grupo.':(n/size)+' relámpagos de '+size+' equipos.');}raw.addEventListener('input',update);f.elements.group_size.addEventListener('input',update);})();
     </script>""")
     return page("".join(parts))
 
@@ -661,3 +684,4 @@ async def convert_groups(req:Request):
 
 # Register the backup and custom schedule routes on the existing router.
 import lightning_recovery  # noqa: E402,F401
+
