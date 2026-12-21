@@ -64,6 +64,71 @@ class ReportControls(unittest.TestCase):
         self.assertEqual(found[0]["name"],"Mi RELÁMPAGO SILVER")
         self.assertEqual(found[0]["tier"],"Silver")
 
+    def test_batch_groups_splits_list_into_eights_and_plays_each_tournament(self):
+        for count in (8,16,24):
+            with self.subTest(count=count):
+                names=[f"Prueba {count} Club {i:02}" for i in range(1,count+1)]
+                before={t["id"]:t for t in lightning.get_all()}
+                payload=dict(raw="\n".join(names),name=f"RELÁMPAGO GOLD {count}",tier="Gold",date="2026-12-25",start="22:20",close="19:00",interval="20",format="groups",group_size="16")
+                clubs={name:str(1000+i) for i,name in enumerate(names)}
+                with patch.object(captains,"search",side_effect=lambda name:[(clubs[name],name)]) as search:
+                    response=self.admin.post("/admin/relampagos/create",data=payload,follow_redirects=False)
+                self.assertEqual(response.status_code,303,response.text)
+                self.assertEqual(search.call_count,count)
+                created=[t for t in lightning.get_all() if t["id"] not in before]
+                self.assertEqual(len(created),count//8)
+                self.assertEqual(len({t["batch"] for t in created}),1)
+                self.assertEqual([t["group_number"] for t in created],list(range(1,count//8+1)))
+                self.assertEqual([team for t in created for team in t["teams"]],names)
+                for n,t in enumerate(created,1):
+                    tid=t["id"]
+                    expected=payload["name"]+(f" {n}" if count>8 else "")
+                    self.assertEqual(t["name"],expected)
+                    self.assertEqual([len(g) for g in t["groups"]],[4,4])
+                    self.assertEqual(set(sum(t["groups"],[])),set(t["teams"]))
+                    self.assertEqual([len(day) for day in t["league"]],[4,4,4])
+                    pairs=set()
+                    for r,day in enumerate(t["league"]):
+                        self.assertEqual(set(x for m in day for x in (m["a"],m["b"])),set(t["teams"]))
+                        for i,m in enumerate(day):
+                            pair=frozenset((m["a"],m["b"]))
+                            self.assertNotIn(pair,pairs);pairs.add(pair)
+                            self.assertTrue(any(pair<=set(g) for g in t["groups"]))
+                            res=self.admin.post("/admin/relampagos/result",data=dict(id=tid,cup=-1,round=r,match=i,a=2,b=1),follow_redirects=False)
+                            self.assertEqual(res.status_code,303,res.text)
+                    self.assertEqual(len(pairs),12)
+                    def public():
+                        return next(x for x in self.client.get("/api/relampagos").json()["tournaments"] if x["id"]==tid)
+                    current=public()
+                    self.assertEqual([len(g) for g in current["group_standings"]],[4,4])
+                    self.assertTrue(all(x["pj"]==3 for x in current["standings"]))
+                    self.assertEqual([len(day) for day in current["cups"][0]["rounds"]],[2,1])
+                    self.assertEqual([(m["a"],m["b"]) for m in current["cups"][0]["rounds"][0]],[(current["group_standings"][0][0]["team"],current["group_standings"][1][1]["team"]),(current["group_standings"][1][0]["team"],current["group_standings"][0][1]["team"])])
+                    winners=[]
+                    for i,m in enumerate(current["cups"][0]["rounds"][0]):
+                        res=self.admin.post("/admin/relampagos/result",data=dict(id=tid,cup=0,round=0,match=i,a=2,b=0),follow_redirects=False)
+                        self.assertEqual(res.status_code,303)
+                        winners.append(m["a"])
+                    final=public()["cups"][0]["rounds"][1][0]
+                    self.assertEqual((final["a"],final["b"]),tuple(winners))
+                    res=self.admin.post("/admin/relampagos/result",data=dict(id=tid,cup=0,round=1,match=0,a=1,b=1,tie="b"),follow_redirects=False)
+                    self.assertEqual(res.status_code,303)
+                    self.assertEqual(public()["cups"][0]["rounds"][1][0]["winner"],winners[1])
+                    with closing(captains.db()) as c:
+                        self.assertEqual(c.execute("SELECT COUNT(*) FROM tournament_links WHERE tournament=?",(tid,)).fetchone()[0],8)
+                self.assertEqual({t["id"]:t for t in lightning.get_all() if t["id"] in before},before)
+
+    def test_batch_groups_rejects_incomplete_unique_list_without_side_effects(self):
+        names=[f"Club {i}" for i in range(10)]
+        before=lightning.get_all()
+        payload=dict(raw="\n".join(names+[names[0]]),name="RELÁMPAGO GOLD",tier="Gold",date="2026-12-25",start="22:20",close="19:00",interval="20",format="groups")
+        with patch.object(captains,"search") as search:
+            response=self.admin.post("/admin/relampagos/create",data=payload,follow_redirects=False)
+        self.assertEqual(response.status_code,400)
+        self.assertIn("faltan 6",response.text)
+        self.assertEqual(lightning.get_all(),before)
+        search.assert_not_called()
+
     def test_reset_admin_only_versioned_and_resync(self):
         url=self.url[:-1]+"1"
         before=self.read()
@@ -268,3 +333,4 @@ class ReportControls(unittest.TestCase):
         self.assertEqual(self.read(),self.t)
 
 if __name__=='__main__':unittest.main()
+
