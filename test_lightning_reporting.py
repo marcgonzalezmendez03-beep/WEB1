@@ -82,6 +82,35 @@ class ReportControls(unittest.TestCase):
             self.assertEqual(t["seed"],t["teams"])
             self.assertEqual([t["elo"][team] for team in t["teams"]],sorted(t["elo"].values(),reverse=True))
 
+    def test_multi_eight_independent_tournaments_by_elo(self):
+        names=[f"Multi Club {i}" for i in range(1,25)]
+        before={t["id"]:t for t in lightning.get_all()}
+        payload=dict(raw="\n".join(names[::2]+names[1::2]),name="Relámpago Multi",tier="Gold",date="2026-12-25",start="22:20",close="19:00",interval="20",format="groups_multi",group_size="16")
+        with patch.object(captains,"search",side_effect=lambda name:[(name.split()[-1],name)]),patch.object(captains,"club_skill_rating",side_effect=lambda cid:1000+int(cid)):
+            result=self.admin.post("/admin/relampagos/create",data=payload,follow_redirects=False)
+        self.assertEqual(result.status_code,303,result.text)
+        created=[t for t in lightning.get_all() if t["id"] not in before]
+        self.assertEqual(len(created),3)
+        self.assertEqual(len({t["id"] for t in created}),3)
+        self.assertEqual([team for t in created for team in t["teams"]],names[::-1])
+        self.assertEqual([t["name"] for t in created],[f"Relámpago Multi {i}" for i in range(1,4)])
+        for t in created:
+            self.assertEqual(t["creation_mode"],"groups_multi")
+            self.assertEqual(t["format"],"groups")
+            self.assertEqual(list(map(len,t["groups"])),[4,4])
+            self.assertEqual(len(t["league"]),3)
+            self.assertEqual(len(lightning.group_plan(t)),2)
+        first=created[0]
+        self.admin.post("/admin/relampagos/result",data=dict(id=first["id"],cup=-1,round=0,match=0,a=1,b=0),follow_redirects=False)
+        for t in lightning.get_all():
+            if t["id"] in {created[1]["id"],created[2]["id"]}:
+                self.assertTrue(all(m["score"] is None for d in t["league"] for m in d))
+        with patch.object(captains,"search") as search:
+            result=self.admin.post("/admin/relampagos/create",data=dict(payload,raw="\n".join(names[:10])),follow_redirects=False)
+            self.assertEqual(result.status_code,400)
+            self.assertIn("faltan 6",result.text)
+            search.assert_not_called()
+
     def test_batch_groups_splits_list_into_eights_and_plays_each_tournament(self):
         for count in (8,16,24):
             with self.subTest(count=count):
