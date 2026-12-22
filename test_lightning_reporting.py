@@ -58,27 +58,34 @@ class ReportControls(unittest.TestCase):
     def confirm(self,tid):
         return self.admin.post("/admin/relampagos/confirm",data={"id":tid,"csrf":admin_panel.signature("confirm-draft:"+tid)},follow_redirects=False)
 
-    def test_existing_dec22_gold_uses_cross_group_semifinals_without_changing_league(self):
+    def test_existing_dec22_gold_uses_two_cross_group_semifinals_without_changing_league(self):
         names=[f"Equipo {i}" for i in range(12)]
         start=datetime(2026,12,22,22,20)
         t=dict(id="ee5829cbefe533db",name="RELÁMPAGO GOLD",teams=names,seed=list(names),date="2026-12-22",start="22:20",close="19:00",interval=20,margin=7,elo={team:2000-i for i,team in enumerate(names)})
         lightning.setup_group_format(t,"groups_double",start)
         old=copy.deepcopy(t)
         plan=lightning.group_plan(t)
-        self.assertEqual(plan,[{"name":"Relámpago Gold","pairs":[[[0,0],[1,1]],[[1,0],[0,1]]]}])
+        self.assertEqual(plan,[{"name":"Relámpago 1 · 1.º y 2.º","pairs":[[[0,0],[1,1]],[[1,0],[0,1]]]},{"name":"Relámpago 2 · 3.º y 4.º","pairs":[[[0,2],[1,3]],[[1,2],[0,3]]]}])
         self.assertEqual(t,old)
-        self.assertEqual(len(lightning.group_plan(dict(t,id="other-tournament"))),2)
+        self.assertNotEqual(lightning.group_plan(dict(t,id="other-tournament")),plan)
         for day in t["league"]:
             for m in day:m.update(score=[1,0],source="Manual")
         original=copy.deepcopy(t)
         a,b=lightning.group_tables(t)
         lightning.qualify(t)
-        self.assertEqual(len(t["cups"]),1)
-        self.assertEqual([(m["a"],m["b"]) for m in t["cups"][0]["rounds"][0]],[(a[0]["team"],b[1]["team"]),(b[0]["team"],a[1]["team"])])
-        self.assertEqual(len(t["cups"][0]["rounds"][1]),1)
+        self.assertEqual(len(t["cups"]),2)
+        for cup,offset in zip(t["cups"],(0,2)):
+            self.assertEqual([(m["a"],m["b"]) for m in cup["rounds"][0]],[(a[offset]["team"],b[offset+1]["team"]),(b[offset]["team"],a[offset+1]["team"])])
+            self.assertEqual(len(cup["rounds"][1]),1)
+            for m in cup["rounds"][0]:m.update(score=[2,1],winner=m["a"])
+            lightning.advance(cup["rounds"])
+            self.assertEqual([cup["rounds"][1][0][side] for side in ("a","b")],[m["a"] for m in cup["rounds"][0]])
         self.assertEqual({k:v for k,v in t.items() if k!="cups"},{k:v for k,v in original.items() if k!="cups"})
+        self.assertEqual(lightning.group_plan(t),plan)
         historical=dict(original,cups=[{"name":"Relámpago 1"},{"name":"Relámpago 2"}])
-        self.assertEqual(len(lightning.group_plan(historical)),2)
+        self.assertEqual(lightning.group_plan(historical),lightning.group_plan(dict(original,id="other-tournament")))
+        previous=dict(original,cups=[{"name":"Relámpago Gold"}])
+        self.assertEqual(len(lightning.group_plan(previous)),1)
 
     def test_creation_keeps_exact_custom_name_and_tier(self):
         with patch.object(captains,"search",side_effect=lambda name:[(name.split()[-1],name)]), patch.object(captains,"club_skill_rating",return_value=1500):
