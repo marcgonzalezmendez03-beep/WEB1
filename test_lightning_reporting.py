@@ -58,6 +58,28 @@ class ReportControls(unittest.TestCase):
     def confirm(self,tid):
         return self.admin.post("/admin/relampagos/confirm",data={"id":tid,"csrf":admin_panel.signature("confirm-draft:"+tid)},follow_redirects=False)
 
+    def test_existing_dec22_gold_uses_cross_group_semifinals_without_changing_league(self):
+        names=[f"Equipo {i}" for i in range(12)]
+        start=datetime(2026,12,22,22,20)
+        t=dict(id="ee5829cbefe533db",name="RELÁMPAGO GOLD",teams=names,seed=list(names),date="2026-12-22",start="22:20",close="19:00",interval=20,margin=7,elo={team:2000-i for i,team in enumerate(names)})
+        lightning.setup_group_format(t,"groups_double",start)
+        old=copy.deepcopy(t)
+        plan=lightning.group_plan(t)
+        self.assertEqual(plan,[{"name":"Relámpago Gold","pairs":[[[0,0],[1,1]],[[1,0],[0,1]]]}])
+        self.assertEqual(t,old)
+        self.assertEqual(len(lightning.group_plan(dict(t,id="other-tournament"))),2)
+        for day in t["league"]:
+            for m in day:m.update(score=[1,0],source="Manual")
+        original=copy.deepcopy(t)
+        a,b=lightning.group_tables(t)
+        lightning.qualify(t)
+        self.assertEqual(len(t["cups"]),1)
+        self.assertEqual([(m["a"],m["b"]) for m in t["cups"][0]["rounds"][0]],[(a[0]["team"],b[1]["team"]),(b[0]["team"],a[1]["team"])])
+        self.assertEqual(len(t["cups"][0]["rounds"][1]),1)
+        self.assertEqual({k:v for k,v in t.items() if k!="cups"},{k:v for k,v in original.items() if k!="cups"})
+        historical=dict(original,cups=[{"name":"Relámpago 1"},{"name":"Relámpago 2"}])
+        self.assertEqual(len(lightning.group_plan(historical)),2)
+
     def test_creation_keeps_exact_custom_name_and_tier(self):
         with patch.object(captains,"search",side_effect=lambda name:[(name.split()[-1],name)]), patch.object(captains,"club_skill_rating",return_value=1500):
             response=self.admin.post("/admin/relampagos/create",data={"raw":"\n".join("Club "+str(i) for i in range(1,9)),"name":"Mi RELÁMPAGO SILVER","tier":"Silver","date":"2026-12-25","start":"22:00","close":"19:00","interval":"20","format":"groups"},follow_redirects=False)
