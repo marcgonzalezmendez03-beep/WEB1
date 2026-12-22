@@ -69,7 +69,7 @@ class ReportControls(unittest.TestCase):
             with self.subTest(count=count):
                 names=[f"Prueba {count} Club {i:02}" for i in range(1,count+1)]
                 before={t["id"]:t for t in lightning.get_all()}
-                payload=dict(raw="\n".join(names),name=f"RELÁMPAGO GOLD {count}",tier="Gold",date="2026-12-25",start="22:20",close="19:00",interval="20",format="groups",group_size="16")
+                payload=dict(raw="\n".join(names),name=f"RELÁMPAGO GOLD {count}",tier="Gold",date="2026-12-25",start="22:20",close="19:00",interval="20",format="groups",group_size="8")
                 clubs={name:str(1000+i) for i,name in enumerate(names)}
                 with patch.object(captains,"search",side_effect=lambda name:[(clubs[name],name)]) as search:
                     response=self.admin.post("/admin/relampagos/create",data=payload,follow_redirects=False)
@@ -121,13 +121,69 @@ class ReportControls(unittest.TestCase):
     def test_batch_groups_rejects_incomplete_unique_list_without_side_effects(self):
         names=[f"Club {i}" for i in range(10)]
         before=lightning.get_all()
-        payload=dict(raw="\n".join(names+[names[0]]),name="RELÁMPAGO GOLD",tier="Gold",date="2026-12-25",start="22:20",close="19:00",interval="20",format="groups")
+        payload=dict(raw="\n".join(names+[names[0]]),name="RELÁMPAGO GOLD",tier="Gold",date="2026-12-25",start="22:20",close="19:00",interval="20",format="groups",group_size="8")
         with patch.object(captains,"search") as search:
             response=self.admin.post("/admin/relampagos/create",data=payload,follow_redirects=False)
         self.assertEqual(response.status_code,400)
         self.assertIn("faltan 6",response.text)
         self.assertEqual(lightning.get_all(),before)
         search.assert_not_called()
+
+    def test_groups_flexible_sizes_and_full_tournament(self):
+        from lightning_recovery import validate
+        for count in (8,10,12,16,18,24,32,128):
+            with self.subTest(count=count):
+                names=[f"Flexible {count} Club {i:03}" for i in range(count)]
+                before={t["id"]:t for t in lightning.get_all()}
+                payload=dict(raw="\n".join(names),name=f"Relámpago {count}",tier="Gold",date="2026-12-25",start="22:20",close="19:00",interval="20",format="groups")
+                with patch.object(captains,"search",return_value=[]):
+                    response=self.admin.post("/admin/relampagos/create",data=payload,follow_redirects=False)
+                self.assertEqual(response.status_code,303,response.text)
+                created=[t for t in lightning.get_all() if t["id"] not in before]
+                self.assertEqual(len(created),1)
+                t=created[0];tid=t["id"]
+                self.assertEqual(t["teams"],names)
+                a,b=lightning.grouped_sizes(count)
+                self.assertEqual(list(map(len,t["groups"])),[a,b])
+                self.assertEqual([len(d) for d in t["league"]],[count//2]*3)
+                validate(t,{})
+                for day in t["league"]:
+                    self.assertCountEqual([team for m in day for team in (m["a"],m["b"])],names)
+                if count in (10,12,16):
+                    for r,day in enumerate(t["league"]):
+                        for i,m in enumerate(day):
+                            res=self.admin.post("/admin/relampagos/result",data=dict(id=tid,cup=-1,round=r,match=i,a=2,b=1),follow_redirects=False)
+                            self.assertEqual(res.status_code,303,res.text)
+                    current=next(x for x in self.client.get("/api/relampagos").json()["tournaments"] if x["id"]==tid)
+                    self.assertTrue(all(x["pj"]==3 for x in current["standings"]))
+                    self.assertEqual(list(map(len,current["group_standings"])),[a,b])
+                    self.assertEqual(list(map(len,current["cups"][0]["rounds"])),[2,1])
+                    for r,count_matches in enumerate((2,1)):
+                        for i in range(count_matches):
+                            res=self.admin.post("/admin/relampagos/result",data=dict(id=tid,cup=0,round=r,match=i,a=2,b=0),follow_redirects=False)
+                            self.assertEqual(res.status_code,303,res.text)
+                    final=next(x for x in lightning.get_all() if x["id"]==tid)
+                    self.assertIsNotNone(final["cups"][0]["rounds"][-1][0]["winner"])
+                    validate(final,{})
+                self.assertEqual({t["id"]:t for t in lightning.get_all() if t["id"] in before},before)
+
+    def test_groups_reject_odd_invalid_sizes_and_allow_custom_batches(self):
+        before=lightning.get_all()
+        payload=dict(raw="\n".join(f"Club {i}" for i in range(24)),name="Relámpago prueba",tier="Gold",date="2026-12-25",start="22:20",close="19:00",interval="20",format="groups")
+        with patch.object(captains,"search",return_value=[]) as search:
+            for size in ("6","9","130","10"):
+                result=self.admin.post("/admin/relampagos/create",data=dict(payload,group_size=size),follow_redirects=False)
+                self.assertEqual(result.status_code,400,result.text)
+            result=self.admin.post("/admin/relampagos/create",data=dict(payload,raw="\n".join(f"Odd {i}" for i in range(11))),follow_redirects=False)
+            self.assertEqual(result.status_code,400)
+            search.assert_not_called()
+            self.assertEqual(lightning.get_all(),before)
+            ok=self.admin.post("/admin/relampagos/create",data=dict(payload,group_size="12"),follow_redirects=False)
+            self.assertEqual(ok.status_code,303,ok.text)
+        created=[t for t in lightning.get_all() if t["id"] not in {x["id"] for x in before}]
+        self.assertEqual([len(t["teams"]) for t in created],[12,12])
+        self.assertTrue(all(list(map(len,t["groups"]))==[6,6] for t in created))
+        self.assertEqual(len({n for t in created for n in t["teams"]}),24)
 
     def test_reset_admin_only_versioned_and_resync(self):
         url=self.url[:-1]+"1"

@@ -44,6 +44,14 @@ def split_groups(teams, size=12):
         raise ValueError(f"Introduce un múltiplo de {size} equipos únicos. No se descarta ningún equipo.")
     return [teams[i:i+size] for i in range(0,len(teams),size)]
 
+def grouped_sizes(size):
+    """Two even, near-equal groups so every team plays all three matchdays."""
+    if not 8<=size<=128 or size%2:
+        raise ValueError("GRUPOS requiere entre 8 y 128 equipos por relámpago, en número par.")
+    a=(size//4)*2
+    return a,size-a
+
+
 def league_schedule(teams,start,interval):
     if not 4<=len(teams)<=128 or len(teams)%2:
         raise ValueError("Para tres partidos por equipo sin repeticiones se necesitan entre 4 y 128 equipos y un número par.")
@@ -347,7 +355,7 @@ async def update_match_schedule(req:Request):
 @router.get("/admin/relampagos",response_class=HTMLResponse)
 def admin_tournaments(req:Request,focus:str="",sync:str="",torneo:str=""):
     guard(req)
-    parts=[report_styles()+'<p><a href="/admin">← Panel de control</a></p><h1>Relámpagos</h1><p>Organización y resultados · Clubes Pro</p><article><h2>Nuevo torneo</h2><p>Pega nombres o una lista de WhatsApp. Se buscarán coincidencias exactas en EA; las ambiguas se podrán vincular desde Capitanes. Se descartan los teléfonos. Elige la categoría y escribe el nombre que quieras. Si creas varios torneos a la vez se numerarán. Cada equipo juega tres jornadas antes de las eliminatorias. En el formato Grupos, la lista se divide automáticamente y por orden en relámpagos de ocho equipos, con dos grupos de cuatro en cada uno.</p><form method="post" action="/admin/relampagos/create"><label>Categoría <select name="tier" onchange="this.form.elements.name.value=\'RELÁMPAGO \'+this.value.toUpperCase()"><option>Gold</option><option>Silver</option><option>Bronze</option></select></label><label>Nombre <input name="name" value="RELÁMPAGO GOLD" maxlength="100" required></label>'+creation_date_field()+'<label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label><label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required style="width:80px"></label><label>Margen <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label><label>Formato <select name="format"><option value="groups" selected>GRUPOS · reparto automático</option><option value="1">Champions League</option><option value="2">Champions + Europa League</option><option value="3">Champions + Europa + Conference</option></select></label><label id="lt-group-size">Equipos por torneo <input type="number" name="group_size" min="4" max="128" step="2" placeholder="Automático"></label><textarea name="raw" maxlength="50000" style="width:100%;min-height:180px" placeholder="Pega aquí el mensaje con los equipos…" required></textarea><p id="import-info" aria-live="polite" style="width:100%;color:#e8c479"></p><button>Importar y generar liguilla</button></form></article>']
+    parts=[report_styles()+'<p><a href="/admin">← Panel de control</a></p><h1>Relámpagos</h1><p>Organización y resultados · Clubes Pro</p><article><h2>Nuevo torneo</h2><p>Pega nombres o una lista de WhatsApp. Se buscarán coincidencias exactas en EA; las ambiguas se podrán vincular desde Capitanes. Se descartan los teléfonos. Elige la categoría y escribe el nombre que quieras. Si creas varios torneos a la vez se numerarán. Cada equipo juega tres jornadas antes de las eliminatorias. En Grupos puedes crear un único relámpago de 8 a 128 equipos (número par), o dividir la lista en varios indicando los equipos por torneo. Se crean dos grupos equilibrados y los dos primeros de cada grupo pasan a semifinales.</p><form method="post" action="/admin/relampagos/create"><label>Categoría <select name="tier" onchange="this.form.elements.name.value=\'RELÁMPAGO \'+this.value.toUpperCase()"><option>Gold</option><option>Silver</option><option>Bronze</option></select></label><label>Nombre <input name="name" value="RELÁMPAGO GOLD" maxlength="100" required></label>'+creation_date_field()+'<label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label><label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required style="width:80px"></label><label>Margen <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label><label>Formato <select name="format"><option value="groups" selected>GRUPOS · tamaño flexible</option><option value="1">Champions League</option><option value="2">Champions + Europa League</option><option value="3">Champions + Europa + Conference</option></select></label><label>Equipos por torneo <input type="number" name="group_size" min="8" max="128" step="2" placeholder="Toda la lista" style="width:145px"></label><p style="width:100%;margin:0">Déjalo vacío para crear un solo torneo. Escribe 8, 12, 16… para dividir la lista en torneos de ese tamaño.</p><textarea name="raw" maxlength="50000" style="width:100%;min-height:180px" placeholder="Pega aquí el mensaje con los equipos…" required></textarea><p id="import-info" aria-live="polite" style="width:100%;color:#e8c479"></p><button>Importar y generar liguilla</button></form></article>']
     parts.append('<article><h2>Crear relámpago modificado</h2><p>Importa una foto de copia o pega las jornadas exactas sin sorteo.</p><a href="/admin/relampagos/modificado" style="display:inline-block;background:#e7c780;color:#17130a;border-radius:30px;padding:12px 20px;font-weight:750">Crear relámpago modificado</a></article>')
     from captains import db as links_db
     c=links_db()
@@ -377,7 +385,7 @@ def admin_tournaments(req:Request,focus:str="",sync:str="",torneo:str=""):
             parts.append('<div class="lt-admin-groups'+(' single' if len(sections)==1 else '')+'">')
             for label,members in sections:
                 parts.append('<section style="min-width:0;border:1px solid #554b35;border-radius:14px;padding:12px;background:rgba(15,24,39,.65)">')
-                if label: parts.append('<h3 style="padding:16px;background:#18263b;border-left:4px solid #e8c479;border-radius:10px;color:#e8c479">GRUPO '+label+' · 4 equipos</h3>')
+                if label: parts.append('<h3 style="padding:16px;background:#18263b;border-left:4px solid #e8c479;border-radius:10px;color:#e8c479">GRUPO '+label+' · '+str(len(members))+' equipos</h3>')
                 for r,day in enumerate(t["league"]):
                     indexed=[(i,m) for i,m in enumerate(day) if m["a"] in members and m["b"] in members]
                     parts.append('<details class="admin-fold" open><summary><strong>Jornada '+str(r+1)+'</strong><span class="admin-count">'+str(sum(m["score"] is not None for i,m in indexed))+'/'+str(len(indexed))+'</span></summary><div class="admin-fold-body">')
@@ -408,7 +416,7 @@ def admin_tournaments(req:Request,focus:str="",sync:str="",torneo:str=""):
             parts.append('</div></details>')
         parts.append('</div></details>')
     parts.append(r"""<script>
-    (()=>{const f=document.querySelector('form[action="/admin/relampagos/create"]'),raw=f.elements.raw,info=document.getElementById('import-info');let lastImportedDate='';function update(){const v=raw.value,date=v.match(/(?:^|[^\d])(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})(?!\d)/m);if(date){const iso=date[3]+'-'+date[2].padStart(2,'0')+'-'+date[1].padStart(2,'0');if(iso!==lastImportedDate){const field=f.elements.date,old=field.value;field.value=iso;if(!field.value)field.value=old;else field.dispatchEvent(new Event('change',{bubbles:true}));lastImportedDate=iso;}}else lastImportedDate='';for(const line of v.split(/\r?\n/)){const m=line.match(/(?:^|[^\d])([01]?\d|2[0-3]):([0-5]\d)(?!\d)/);if(!m)continue;const time=m[1].padStart(2,'0')+':'+m[2];if(/cierr|cerr|inscripci/i.test(line))f.elements.close.value=time;else if(/inicio|hora|⏰|🕙|🕒/i.test(line))f.elements.start.value=time;}const names=v.split(/\r?\n/).map(l=>l.trim()).filter(l=>!/^([📲☎📞])/u.test(l)&&!/\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}|\b\d{1,2}:\d{2}\b/.test(l)).map(l=>l.replace(/^\s*(?:\d{1,3}\s*[-–—.):]|[•●*.-])\s*/,"").split("📲")[0].replace(/(?:\+34[\s.-]*)?[6789](?:[\s.-]*\d){8}/g,"").trim()).filter(l=>/\p{L}/u.test(l));const n=new Set(names.map(l=>l.normalize("NFKC").toLowerCase())).size;const grouped=f.elements.format.value==='groups',sizeField=f.elements.group_size;document.getElementById('lt-group-size').hidden=grouped;sizeField.disabled=grouped;const size=grouped?8:Number(sizeField.value||n);info.textContent=!n?'Pega la lista de equipos.':n+' equipos únicos · '+(!Number.isInteger(size)||size<4||size>128||size%2?'Tamaño inválido.':n%size?'Faltan '+(size-n%size)+' equipos para completar el último relámpago. No se descartará ninguno.':(n/size)+' '+(n===size?'relámpago':'relámpagos')+' de '+size+' equipos'+(grouped?' · dos grupos de 4 por relámpago.':'.'));}raw.addEventListener('input',update);f.elements.group_size.addEventListener('input',update);f.elements.format.addEventListener('change',update);update();})();
+    (()=>{const f=document.querySelector('form[action="/admin/relampagos/create"]'),raw=f.elements.raw,info=document.getElementById('import-info');let lastImportedDate='';function update(){const v=raw.value,date=v.match(/(?:^|[^\d])(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})(?!\d)/m);if(date){const iso=date[3]+'-'+date[2].padStart(2,'0')+'-'+date[1].padStart(2,'0');if(iso!==lastImportedDate){const field=f.elements.date,old=field.value;field.value=iso;if(!field.value)field.value=old;else field.dispatchEvent(new Event('change',{bubbles:true}));lastImportedDate=iso;}}else lastImportedDate='';for(const line of v.split(/\r?\n/)){const m=line.match(/(?:^|[^\d])([01]?\d|2[0-3]):([0-5]\d)(?!\d)/);if(!m)continue;const time=m[1].padStart(2,'0')+':'+m[2];if(/cierr|cerr|inscripci/i.test(line))f.elements.close.value=time;else if(/inicio|hora|⏰|🕙|🕒/i.test(line))f.elements.start.value=time;}const names=v.split(/\r?\n/).map(l=>l.trim()).filter(l=>!/^([📲☎📞])/u.test(l)&&!/\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}|\b\d{1,2}:\d{2}\b/.test(l)).map(l=>l.replace(/^\s*(?:\d{1,3}\s*[-–—.):]|[•●*.-])\s*/,"").split("📲")[0].replace(/(?:\+34[\s.-]*)?[6789](?:[\s.-]*\d){8}/g,"").trim()).filter(l=>/\p{L}/u.test(l));const n=new Set(names.map(l=>l.normalize("NFKC").toLowerCase())).size;const grouped=f.elements.format.value==='groups',sizeField=f.elements.group_size;sizeField.min=grouped?'8':'4';const size=Number(sizeField.value||n),a=Math.floor(size/4)*2;info.textContent=!n?'Pega la lista de equipos.':n+' equipos únicos · '+(!Number.isInteger(size)||size<(grouped?8:4)||size>128||size%2?'Introduce un número par entre '+(grouped?8:4)+' y 128.':n%size?'Faltan '+(size-n%size)+' equipos para completar el último relámpago. No se descartará ninguno.':(n/size)+' '+(n===size?'relámpago':'relámpagos')+' de '+size+' equipos'+(grouped?' · grupos de '+a+' y '+(size-a)+' equipos; tres jornadas y semifinales.':'.'));}raw.addEventListener('input',update);f.elements.group_size.addEventListener('input',update);f.elements.format.addEventListener('change',update);update();})();
     </script>""")
     return page("".join(parts))
 
@@ -435,10 +443,13 @@ async def create_tournament(req:Request):
         interval=int(f["interval"])
         if not 10<=interval<=120: raise ValueError("Intervalo inválido.")
         group_mode=f.get("format")=="groups"
-        if group_mode and (not teams or len(teams)%8):
-            missing=8-len(teams)%8
-            raise ValueError(f"GRUPOS necesita múltiplos de 8 equipos únicos. Hay {len(teams)}; faltan {missing} para completar un relámpago. No se ha creado ni descartado ningún equipo.")
-        groups=split_groups(teams,8 if group_mode else int(f.get("group_size") or len(teams)))
+        size=int(f.get("group_size") or len(teams))
+        if group_mode:
+            grouped_sizes(size)
+            if len(teams)%size:
+                missing=size-len(teams)%size
+                raise ValueError(f"Hay {len(teams)} equipos únicos; faltan {missing} para completar el último relámpago de {size}. Cambia el tamaño o déjalo vacío. No se ha descartado ningún equipo.")
+        groups=split_groups(teams,size)
         batch=secrets.token_hex(8)
         tournaments=[]
         for i,group in enumerate(groups):
@@ -448,7 +459,8 @@ async def create_tournament(req:Request):
             tournaments.append(dict(id=secrets.token_hex(8),batch=batch,group_number=i+1,tier=tier,name=name if len(groups)==1 else f"{name} {i+1}",date=f["date"],start=f["start"],close=f["close"],teams=group,league=league_schedule(group,start,interval),cups=[],sizes=[4] if group_mode else cup_sizes(len(group),int(f.get("format","3"))),seed=seed,interval=interval,margin=10 if f.get("margin")=="10" else 7))
             if group_mode:
                 t=tournaments[-1]
-                t["groups"]=[seed[:4],seed[4:]]
+                a_size,_=grouped_sizes(len(seed))
+                t["groups"]=[seed[:a_size],seed[a_size:]]
                 t["format"]="groups"
                 a,b=[league_schedule(g,start,interval) for g in t["groups"]]
                 t["league"]=[x+y for x,y in zip(a,b)]

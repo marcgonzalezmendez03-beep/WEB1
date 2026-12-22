@@ -79,7 +79,7 @@ def validate(t, links):
         need(len(t["league"])==3 and sorted(t["seed"])==sorted(teams),"La liguilla debe tener tres jornadas y todos los equipos.")
         groups=t.get("groups")
         if groups:
-            need(len(groups)==2 and all(len(g)==4 for g in groups) and sorted(sum(groups,[]))==sorted(teams),"Los grupos deben ser A y B de cuatro equipos.")
+            need(len(groups)==2 and all(4<=len(g)<=128 and len(g)%2==0 for g in groups) and sorted(sum(groups,[]))==sorted(teams),"Los grupos deben ser A y B, ambos con un número par de al menos cuatro equipos.")
         else:
             need(t["sizes"]==cup_sizes(len(teams),len(t["sizes"])),"Formato de clasificación no válido.")
         pairs=set()
@@ -315,7 +315,7 @@ def editor():
     <p>Recupera una copia o fija las jornadas sin sortear cruces. Nada se publica hasta revisar y confirmar.</p>
     <article><h2>Recuperar desde una foto</h2><p>Sube el PNG original descargado de «Generar foto» o su copia JSON. Recupera los horarios, grupos, resultados, eliminatorias y vínculos EA. Las capturas o imágenes reenviadas pueden perder los datos; en ese caso usa el formulario inferior.</p>
     <form method="post" action="/admin/relampagos/importar-copia" enctype="multipart/form-data">'''+hidden+'''<input type="file" name="file" accept=".png,.json" required><button>Revisar copia</button></form></article>
-    <article><h2>Introducir jornadas a medida</h2><p>Una línea por partido. Escribe A o B para dos grupos de cuatro; LIGA para una liguilla única. Puedes dejar el marcador vacío.</p>
+    <article><h2>Introducir jornadas a medida</h2><p>Una línea por partido. Escribe A o B para dos grupos (mínimo cuatro equipos y número par en cada uno); LIGA para una liguilla única. Puedes dejar el marcador vacío.</p>
     <form method="post" action="/admin/relampagos/previsualizar">'''+hidden+'''<label>Categoría <select name="tier" onchange="this.form.elements.name.value='RELÁMPAGO '+this.value.toUpperCase()"><option>Gold</option><option>Silver</option><option>Bronze</option></select></label><label>Nombre <input name="name" value="RELÁMPAGO GOLD" maxlength="100" required></label>
     '''+creation_date_field()+'''<label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label>
     <label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required></label>
