@@ -1,10 +1,10 @@
 """Captain accounts, EA links and tournament synchronization."""
-import asyncio, html, json, os, re, secrets, sqlite3, hmac, time, threading
+import asyncio, html, json, os, re, secrets, sqlite3, hmac, time, threading, unicodedata
 from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-from urllib.parse import urlencode, parse_qs
+from urllib.parse import urlencode, parse_qs, urlsplit
 from urllib.request import Request as URLRequest, urlopen
 from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import RedirectResponse, JSONResponse
@@ -26,15 +26,82 @@ def ea_client():
     return FC27API(platform=os.getenv("EA_PLATFORM","common-gen5"),timeout=15,timezone="Europe/Madrid")
 def ea(path,params):
     return ea_client().get_json(path,params)
+def club_id_query(q):
+    """Recognize only explicit EA IDs or links to EA's club match history."""
+    q=q.strip()
+    m=re.fullmatch(r"(?:#|(?:EA\s+)?(?:club\s*)?id\s*[:#=]?\s*)?([0-9]{1,15})",q,re.I)
+    if m:return str(int(m[1])) if int(m[1]) else None
+    if not q.lower().startswith("https://"):return None
+    try:url=urlsplit(q)
+    except ValueError:return None
+    if url.scheme=="https" and url.hostname in ("ea.com","www.ea.com") and "/clubs/" in url.path:
+        values=parse_qs(url.query).get("clubId",[])
+        if len(values)==1 and re.fullmatch(r"[0-9]{1,15}",values[0]) and int(values[0]):
+            return str(int(values[0]))
+    return None
+
+def club_by_id(cid):
+    """Never use a directory's internal team ID as proof of an EA club."""
+    raw=ea("clubs/info",{"clubIds":cid})
+    if isinstance(raw,dict):
+        row=raw.get(cid)
+        if not isinstance(row,dict) and str(raw.get("clubId") or raw.get("id") or "")==cid:row=raw
+    elif isinstance(raw,list):
+        row=next((x for x in raw if isinstance(x,dict) and str(x.get("clubId") or x.get("id") or "")==cid),None)
+    else:row=None
+    if not isinstance(row,dict) or str(row.get("clubId") or row.get("id") or cid)!=cid:return []
+    name=row.get("clubName") or row.get("name")
+    return [(cid,str(name))] if name else []
+
+def club_key(q):
+    return "".join(ch for ch in unicodedata.normalize("NFKD",q.casefold()) if ch.isalnum())
+
 def search(q):
-    api=ea_client()
-    rows=api.search_club_by_name(q.strip(),output="records",max_result_count=50)
+    q=q.strip()
+    if not q:return []
+    cid=club_id_query(q)
+    if cid:return club_by_id(cid)
+    if re.match(r"https?://",q,re.I):return []
+    rows=ea_client().search_club_by_name(q,output="records",max_result_count=50)
     results={}
-    for row in rows:
+    for row in rows or []:
+        if not isinstance(row,dict):continue
         cid=str(row.get("clubId") or row.get("id") or "")
         name=row.get("clubName") or row.get("name")
-        if cid.isdigit() and name:results[cid]=str(name)
-    return list(results.items())[:30]
+        if re.fullmatch(r"[0-9]{1,15}",cid) and int(cid) and name:results[cid]=str(name)
+    return list(results.items())
+
+def search_variants(q):
+    plain="".join(ch for ch in unicodedata.normalize("NFKD",q) if not unicodedata.combining(ch))
+    words=re.findall(r"[^\W_]+",plain,flags=re.UNICODE)
+    core=[w for w in words if w.casefold() not in ("los","las","el","la","fc","cf","esports","club")]
+    joined="".join(words)
+    phonetic=re.sub(r"c(?=[aou])","k",joined,flags=re.I)
+    reverse=re.sub(r"k(?=[aou])","c",joined,flags=re.I)
+    return [v for v in dict.fromkeys([q,joined," ".join(core),phonetic,reverse,plain,*sorted(core,key=len,reverse=True)]) if len(v)>=2][:6]
+
+def search_expanded(q):
+    q=q.strip()
+    if not q:return []
+    if club_id_query(q) or re.match(r"https?://",q,re.I):return search(q)
+    variants=search_variants(q) or [q]
+    results={}; errors=[]
+    # Fast path: avoid extra calls when EA found the exact club.
+    try:results.update(search(q))
+    except Exception as exc:errors.append(exc)
+    if not any(club_key(name)==club_key(q) for name in results.values()):
+        remaining=[v for v in variants if v!=q]
+        def lookup(v):
+            try:return search(v),None
+            except Exception as exc:return [],exc
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            for rows,error in pool.map(lookup,remaining):
+                results.update(rows)
+                if error:errors.append(error)
+    if not results and len(errors)==len(variants):raise errors[0]
+    key=club_key(q);keys={club_key(v) for v in variants}
+    return sorted(results.items(),key=lambda row:(club_key(row[1])!=key,club_key(row[1]) not in keys,not any(v in club_key(row[1]) for v in keys),row[1].casefold(),row[0]))[:50]
+
 # EA public club metadata is fetched by the linked club ID, never by fuzzy name.
 # Cache only the official crest candidates per ID; no tournament payload writes.
 CREST_CDN="https://eafc24.content.easports.com/fifa/fltOnlineAssets/24B23FDE-7835-41C2-87A2-F453DFDB2E82/2024/fcweb/crests/256x256/l"
@@ -138,12 +205,12 @@ def profile(req:Request,q:str=""):
     s='<h1>Mi centro de competición</h1><p>Capitán · '+esc(u)+' · <a href="/logout">Cerrar sesión</a></p><article><h2>Vincular equipo de EA SPORTS</h2>'
     if link:s+='<p>'+esc(link["club_name"])+' · ID '+esc(link["club_id"])+' · '+("Aprobado" if link["approved"] else "Pendiente de aprobación")+'</p>'
     if not link or not link["approved"]:
-        s+='<form method="get" action="/perfil"><input name="q" placeholder="Nombre del club de EA" maxlength="80" required value="'+esc(q)+'"><button>Buscar club</button></form>'
+        s+='<form method="get" action="/perfil"><input name="q" placeholder="Nombre o ID de club EA" maxlength="250" required value="'+esc(q)+'"><button>Buscar club</button></form>'
         if q.strip():
             try:
-                results=search(q[:80])
+                results=search_expanded(q[:250])
                 for cid,name in results:
-                    s+='<form method="post" action="/perfil/vincular">'+hidden(u)+'<input type="hidden" name="id" value="'+esc(cid)+'"><input type="hidden" name="q" value="'+esc(q[:80])+'"><strong>'+esc(name)+' · '+esc(cid)+'</strong><button>Solicitar vinculación</button></form>'
+                    s+='<form method="post" action="/perfil/vincular">'+hidden(u)+'<input type="hidden" name="id" value="'+esc(cid)+'"><input type="hidden" name="q" value="'+esc(q[:250])+'"><strong>'+esc(name)+' · '+esc(cid)+'</strong><button>Solicitar vinculación</button></form>'
                 if not results:s+='<p>No se encontraron clubes.</p>'
             except Exception as exc:
                 import logging
@@ -164,7 +231,7 @@ def profile(req:Request,q:str=""):
 @router.post("/perfil/vincular")
 async def link(req:Request):
     u=user(req);f=await form(req,u)
-    try: results=dict(await asyncio.to_thread(search,f.get("q","")[:80]))
+    try: results=dict(await asyncio.to_thread(search_expanded,f.get("q","")[:250]))
     except Exception: raise HTTPException(502,"EA no disponible")
     cid=f.get("id","")
     if cid not in results: raise HTTPException(400,"Club no encontrado")

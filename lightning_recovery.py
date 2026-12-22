@@ -78,11 +78,15 @@ def validate(t, links):
     if "league" in t:
         need(len(t["league"])==3 and sorted(t["seed"])==sorted(teams),"La liguilla debe tener tres jornadas y todos los equipos.")
         groups=t.get("groups")
+        double=t.get("format")=="groups_double"
         if groups:
-            need(len(groups)==2 and all(4<=len(g)<=128 and len(g)%2==0 for g in groups) and sorted(sum(groups,[]))==sorted(teams),"Los grupos deben ser A y B, ambos con un número par de al menos cuatro equipos.")
+            if double:
+                need(len(groups)==(4 if len(teams)>=16 else 2) and all(2<=len(g)<=128 for g in groups) and sorted(sum(groups,[]))==sorted(teams),"Grupos Doble no válido.")
+            else:
+                need(len(groups)==2 and all(4<=len(g)<=128 and len(g)%2==0 for g in groups) and sorted(sum(groups,[]))==sorted(teams),"Los grupos deben ser A y B, ambos con un número par de al menos cuatro equipos.")
         else:
             need(t["sizes"]==cup_sizes(len(teams),len(t["sizes"])),"Formato de clasificación no válido.")
-        pairs=set()
+        pairs=set(); played_counts={team:0 for team in teams}
         for day in t["league"]:
             played=[]
             for m in day:
@@ -92,7 +96,14 @@ def validate(t, links):
                 pair=frozenset((a,b))
                 need(pair not in pairs,"Hay un cruce repetido en las jornadas.")
                 pairs.add(pair);played.extend((a,b))
-            need(sorted(played)==sorted(teams),"Cada equipo debe jugar exactamente una vez por jornada.")
+            for team in played:played_counts[team]+=1
+            if double:
+                need(len(played)==len(set(played)),"Un equipo no puede jugar dos veces en una jornada.")
+            else:need(sorted(played)==sorted(teams),"Cada equipo debe jugar exactamente una vez por jornada.")
+        if double:
+            for g in groups:
+                expected=1 if len(g)==2 else 2 if len(g)%2 else 3
+                need(all(played_counts[team]==expected for team in g),"Calendario de Grupos Doble incompleto.")
         cups=t["cups"]
     else:
         cups=[{"rounds":t["rounds"],"teams":teams}]
