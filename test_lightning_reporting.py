@@ -55,6 +55,9 @@ class ReportControls(unittest.TestCase):
         access=self.admin.get("/api/relampagos/test/report-access").json()
         return self.admin.post(url+"/reiniciar",data={"csrf":access["csrf"],"version":access["versions"][key]},headers={"Accept":"application/json"})
 
+    def confirm(self,tid):
+        return self.admin.post("/admin/relampagos/confirm",data={"id":tid,"csrf":admin_panel.signature("confirm-draft:"+tid)},follow_redirects=False)
+
     def test_creation_keeps_exact_custom_name_and_tier(self):
         with patch.object(captains,"search",side_effect=lambda name:[(name.split()[-1],name)]), patch.object(captains,"club_skill_rating",return_value=1500):
             response=self.admin.post("/admin/relampagos/create",data={"raw":"\n".join("Club "+str(i) for i in range(1,9)),"name":"Mi RELÁMPAGO SILVER","tier":"Silver","date":"2026-12-25","start":"22:00","close":"19:00","interval":"20","format":"groups"},follow_redirects=False)
@@ -85,6 +88,57 @@ class ReportControls(unittest.TestCase):
         self.assertEqual(next(t for t in lightning.get_all() if t["id"]==pending["id"]),pending)
         with closing(captains.db()) as c:
             self.assertEqual(c.execute("SELECT club_id FROM tournament_links WHERE tournament=? AND team=?",(pending["id"],"Club Elo 1")).fetchone()[0],"1")
+
+    def test_draft_confirmation_reseeds_entire_batch_and_publishes_once(self):
+        names=[f"Draft Club {i}" for i in range(1,17)]
+        payload=dict(raw="\n".join(names),name="Draft Multi",tier="Gold",date="2026-12-25",start="22:20",close="19:00",interval="20",format="groups_multi")
+        with patch.object(captains,"search",side_effect=lambda name:[] if name==names[0] else [(name.split()[-1],name)]),patch.object(captains,"search_expanded",return_value=[]),patch.object(captains,"club_skill_rating",side_effect=lambda cid:1000+int(cid)):
+            self.assertEqual(self.admin.post("/admin/relampagos/create",data=payload,follow_redirects=False).status_code,303)
+        drafts=[t for t in lightning.get_all() if t.get("draft")]
+        self.assertEqual(len(drafts),2)
+        self.assertEqual([t["id"] for t in self.client.get("/api/relampagos").json()["tournaments"]],["test"])
+        tid=drafts[0]["id"]
+        self.assertEqual(self.client.get(f"/api/relampagos/{tid}/report-access").status_code,404)
+        self.assertEqual(self.client.get(f"/relampagos/partido/{tid}/-1/0/0").status_code,404)
+        self.assertEqual(self.admin.post("/admin/relampagos/result",data=dict(id=tid,cup=-1,round=0,match=0,a=1,b=0),follow_redirects=False).status_code,400)
+        self.assertEqual(self.confirm(tid).status_code,400)
+        old=next(t for t in drafts if names[0] in t["teams"])
+        with patch.object(captains,"search_expanded",return_value=[("1",names[0])]):
+            self.assertEqual(self.admin.post("/admin/relampagos/verify",data={"id":old["id"],"team":names[0],"cid":"1","q":"1"},follow_redirects=False).status_code,303)
+        with patch.object(captains,"club_skill_rating",return_value=None):
+            self.assertEqual(self.confirm(tid).status_code,400)
+        self.assertEqual([t for t in lightning.get_all() if t.get("draft")],drafts)
+        with patch.object(captains,"club_skill_rating",side_effect=lambda cid:9999 if cid=="1" else 1000+int(cid)):
+            response=self.confirm(tid)
+        self.assertEqual(response.status_code,303,response.text)
+        published=[t for t in lightning.get_all() if t["id"] in {d["id"] for d in drafts}]
+        self.assertTrue(all(not t.get("draft") for t in published))
+        self.assertEqual([team for t in published for team in t["teams"]],[names[0]]+names[:0:-1])
+        self.assertEqual(published[0]["elo"][names[0]],9999)
+        self.assertEqual(len(self.client.get("/api/relampagos").json()["tournaments"]),3)
+        with closing(captains.db()) as c:
+            for t in published:
+                self.assertEqual(dict(c.execute("SELECT team,club_id FROM tournament_links WHERE tournament=?",(t["id"],)).fetchall()),{team:team.split()[-1] for team in t["teams"]})
+        self.assertEqual(self.confirm(tid).status_code,400)
+        self.assertEqual([t for t in lightning.get_all() if t["id"] in {d["id"] for d in drafts}],published)
+
+    def test_existing_unplayed_elo_batch_can_return_to_preparation(self):
+        names=[f"Legacy Club {i}" for i in range(1,9)]
+        payload=dict(raw="\n".join(names),name="Legacy",tier="Gold",date=(datetime.now(captains.TZ)+timedelta(days=5)).date().isoformat(),start="22:20",close="19:00",interval="20",format="groups")
+        with patch.object(captains,"search",side_effect=lambda name:[(name.split()[-1],name)]),patch.object(captains,"club_skill_rating",return_value=1500):
+            self.assertEqual(self.admin.post("/admin/relampagos/create",data=payload,follow_redirects=False).status_code,303)
+        previous=next(t for t in lightning.get_all() if t.get("draft"))
+        previous.pop("draft")
+        with closing(captains.db()) as c,c:
+            c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(previous),previous["id"]))
+        tid=previous["id"]
+        self.assertIn(tid,[t["id"] for t in self.client.get("/api/relampagos").json()["tournaments"]])
+        response=self.admin.post("/admin/relampagos/prepare",data={"id":tid,"csrf":admin_panel.signature("prepare-draft:"+tid)},follow_redirects=False)
+        self.assertEqual(response.status_code,303,response.text)
+        self.assertNotIn(tid,[t["id"] for t in self.client.get("/api/relampagos").json()["tournaments"]])
+        with patch.object(captains,"club_skill_rating",return_value=1500):
+            self.assertEqual(self.confirm(tid).status_code,303)
+        self.assertEqual(self.admin.post("/admin/relampagos/prepare",data={"id":tid,"csrf":admin_panel.signature("prepare-draft:"+tid)},follow_redirects=False).status_code,400)
 
     def test_duplicate_ids_remain_unlinked_and_all_unknown_teams_are_kept(self):
         names=["Club Alpha","Club Beta","Club Gamma","Club Delta"]
@@ -129,6 +183,8 @@ class ReportControls(unittest.TestCase):
             self.assertEqual(len(t["league"]),3)
             self.assertEqual(len(lightning.group_plan(t)),2)
         first=created[0]
+        with patch.object(captains,"club_skill_rating",side_effect=lambda cid:1000+int(cid)):
+            self.assertEqual(self.confirm(first["id"]).status_code,303)
         self.admin.post("/admin/relampagos/result",data=dict(id=first["id"],cup=-1,round=0,match=0,a=1,b=0),follow_redirects=False)
         for t in lightning.get_all():
             if t["id"] in {created[1]["id"],created[2]["id"]}:
@@ -155,6 +211,8 @@ class ReportControls(unittest.TestCase):
                 self.assertEqual(len({t["batch"] for t in created}),1)
                 self.assertEqual([t["group_number"] for t in created],list(range(1,count//8+1)))
                 self.assertEqual([team for t in created for team in t["teams"]],names)
+                with patch.object(captains,"club_skill_rating",side_effect=lambda cid:3000-int(cid)):
+                    self.assertEqual(self.confirm(created[0]["id"]).status_code,303)
                 for n,t in enumerate(created,1):
                     tid=t["id"]
                     expected=payload["name"]+(f" {n}" if count>8 else "")
@@ -225,6 +283,8 @@ class ReportControls(unittest.TestCase):
                 for day in t["league"]:
                     self.assertCountEqual([team for m in day for team in (m["a"],m["b"])],names)
                 if count in (10,12,16):
+                    with patch.object(captains,"club_skill_rating",side_effect=lambda cid:3000-int(cid)):
+                        self.assertEqual(self.confirm(tid).status_code,303)
                     for r,day in enumerate(t["league"]):
                         for i,m in enumerate(day):
                             res=self.admin.post("/admin/relampagos/result",data=dict(id=tid,cup=-1,round=r,match=i,a=2,b=1),follow_redirects=False)
