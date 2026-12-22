@@ -1,6 +1,7 @@
 """Torneos relámpago: importación de nombres, cuadro y resultados."""
 import html
 import hashlib
+import hmac
 import copy
 import asyncio
 import logging
@@ -14,7 +15,7 @@ from zoneinfo import ZoneInfo
 from urllib.parse import parse_qs, urlencode
 from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
-from admin_panel import conn, guard, page
+from admin_panel import conn, guard, page, signature
 
 router = APIRouter()
 PHONE = re.compile(r"(?<!\d)(?:\+34[\s.-]*)?[6789](?:[\s.-]*\d){8}(?!\d)")
@@ -252,7 +253,7 @@ def round_name(n):
 @router.get("/api/relampagos")
 def public_tournaments():
     from fastapi.responses import JSONResponse
-    return JSONResponse({"tournaments":[dict(t,standings=standings(t),group_standings=group_tables(t) if t.get("groups") else None,group_plan=group_plan(t)) if "league" in t else t for t in get_all()]}, headers={"Cache-Control":"no-store, max-age=0"})
+    return JSONResponse({"tournaments":[dict(t,standings=standings(t),group_standings=group_tables(t) if t.get("groups") else None,group_plan=group_plan(t)) if "league" in t else t for t in get_all() if not t.get("draft")]}, headers={"Cache-Control":"no-store, max-age=0"})
 
 def can_draw_pending(t):
     return datetime.now(ZoneInfo("Europe/Madrid")) >= datetime.fromisoformat(t["date"]+"T23:30").replace(tzinfo=ZoneInfo("Europe/Madrid"))
@@ -424,6 +425,7 @@ async def update_match_schedule(req:Request):
         row=c.execute("SELECT payload FROM lightning_tournaments WHERE id=?",(f.get("id",""),)).fetchone()
         if not row:return fail("Torneo no encontrado.")
         t=json.loads(row[0]); cup,r,i=int(f["cup"]),int(f["round"]),int(f["match"])
+        if t.get("draft"):return fail("Confirma el relámpago antes de editar partidos.")
         if min(r,i)<0 or cup < -1:raise ValueError("Partido no válido.")
         rounds=t["league"] if cup==-1 else (t["cups"][cup]["rounds"] if "league" in t else t["rounds"] if cup==0 else [])
         m=rounds[r][i]
@@ -443,7 +445,7 @@ async def update_match_schedule(req:Request):
 @router.get("/admin/relampagos",response_class=HTMLResponse)
 def admin_tournaments(req:Request,focus:str="",sync:str="",torneo:str=""):
     guard(req)
-    parts=[report_styles()+'<p><a href="/admin">← Panel de control</a></p><h1>Relámpagos</h1><p>Organización y resultados · Clubes Pro</p><article><h2>Nuevo torneo</h2><p>Pega nombres o una lista de WhatsApp. Se consulta el ELO EA de cada club y se ordena de mayor a menor antes de crear los torneos. Si hay dudas, escribe Nombre | EA ID: 123. Los equipos sin ELO verificado se colocan al final en el orden de la lista, sin inventar una valoración. Si EA no encuentra un club o su ID está duplicado, se crea igualmente y queda pendiente de vincular desde Verificación de equipos EA. Vincular después no cambia los cruces. Se descartan los teléfonos. Elige la categoría y escribe el nombre que quieras. Si creas varios torneos a la vez se numerarán. Cada equipo juega tres jornadas antes de las eliminatorias. En Grupos puedes crear un único relámpago de 8 a 128 equipos (número par), o dividir la lista en varios indicando los equipos por torneo. Grupos: semifinales y final de Champions y Europa League. Grupos Multi: pega toda la lista, se crean relámpagos independientes de 8 equipos por nivel de ELO. Grupos Doble: dos bloques independientes y dos campeones (4 a 128 equipos). Para 4 o 6 equipos elige Grupos Doble o Champions.</p><form method="post" action="/admin/relampagos/create"><label>Categoría <select name="tier" onchange="this.form.elements.name.value=\'RELÁMPAGO \'+this.value.toUpperCase()"><option>Gold</option><option>Silver</option><option>Bronze</option></select></label><label>Nombre <input name="name" value="RELÁMPAGO GOLD" maxlength="100" required></label>'+creation_date_field()+'<label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label><label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required style="width:80px"></label><label>Margen <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label><label>Formato <select name="format"><option value="groups" selected>Relámpago de Grupos</option><option value="groups_double">Relámpago de Grupos Doble</option><option value="groups_multi">Relámpagos de Grupos Multi</option><option value="1">Champions League</option><option value="2">Champions + Europa League</option><option value="3">Champions + Europa + Conference</option></select></label><label>Equipos por torneo <input type="number" name="group_size" min="4" max="128" step="2" placeholder="Toda la lista" style="width:145px"></label><p style="width:100%;margin:0">Déjalo vacío para crear un solo torneo. Escribe 4, 8, 12, 16… según modalidad para dividir la lista por ELO.</p><textarea name="raw" maxlength="50000" style="width:100%;min-height:180px" placeholder="Pega aquí el mensaje con los equipos…" required></textarea><p id="import-info" aria-live="polite" style="width:100%;color:#e8c479"></p><button>Importar y generar por ELO</button></form></article>']
+    parts=[report_styles()+'<p><a href="/admin">← Panel de control</a></p><h1>Relámpagos</h1><p>Organización y resultados · Clubes Pro</p><article><h2>Nuevo torneo</h2><p>Pega nombres o una lista de WhatsApp. Se consulta el ELO EA de cada club y se ordena de mayor a menor antes de crear los torneos. Si hay dudas, escribe Nombre | EA ID: 123. Los equipos sin ELO verificado se colocan al final en el orden de la lista, sin inventar una valoración. Si EA no encuentra un club o su ID está duplicado, se crea igualmente y queda pendiente de vincular desde Verificación de equipos EA. Los relámpagos se guardan como borradores privados. Al confirmar, se vuelve a consultar el ELO EA de todos los equipos y se crea la distribución definitiva de todo el lote. Se descartan los teléfonos. Elige la categoría y escribe el nombre que quieras. Si creas varios torneos a la vez se numerarán. Cada equipo juega tres jornadas antes de las eliminatorias. En Grupos puedes crear un único relámpago de 8 a 128 equipos (número par), o dividir la lista en varios indicando los equipos por torneo. Grupos: semifinales y final de Champions y Europa League. Grupos Multi: pega toda la lista, se crean relámpagos independientes de 8 equipos por nivel de ELO. Grupos Doble: dos bloques independientes y dos campeones (4 a 128 equipos). Para 4 o 6 equipos elige Grupos Doble o Champions.</p><form method="post" action="/admin/relampagos/create"><label>Categoría <select name="tier" onchange="this.form.elements.name.value=\'RELÁMPAGO \'+this.value.toUpperCase()"><option>Gold</option><option>Silver</option><option>Bronze</option></select></label><label>Nombre <input name="name" value="RELÁMPAGO GOLD" maxlength="100" required></label>'+creation_date_field()+'<label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label><label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required style="width:80px"></label><label>Margen <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label><label>Formato <select name="format"><option value="groups" selected>Relámpago de Grupos</option><option value="groups_double">Relámpago de Grupos Doble</option><option value="groups_multi">Relámpagos de Grupos Multi</option><option value="1">Champions League</option><option value="2">Champions + Europa League</option><option value="3">Champions + Europa + Conference</option></select></label><label>Equipos por torneo <input type="number" name="group_size" min="4" max="128" step="2" placeholder="Toda la lista" style="width:145px"></label><p style="width:100%;margin:0">Déjalo vacío para crear un solo torneo. Escribe 4, 8, 12, 16… según modalidad para dividir la lista por ELO.</p><textarea name="raw" maxlength="50000" style="width:100%;min-height:180px" placeholder="Pega aquí el mensaje con los equipos…" required></textarea><p id="import-info" aria-live="polite" style="width:100%;color:#e8c479"></p><button>Importar y generar por ELO</button></form></article>']
     parts.append('<article><h2>Crear relámpago modificado</h2><p>Importa una foto de copia o pega las jornadas exactas sin sorteo.</p><a href="/admin/relampagos/modificado" style="display:inline-block;background:#e7c780;color:#17130a;border-radius:30px;padding:12px 20px;font-weight:750">Crear relámpago modificado</a></article>')
     from captains import db as links_db
     c=links_db()
@@ -452,16 +454,23 @@ def admin_tournaments(req:Request,focus:str="",sync:str="",torneo:str=""):
     finally: c.close()
     for t in get_all():
         t["_ea_links"]={row[1]:row[2] for row in all_links if row[0]==t["id"]}
-        parts.append('<details class="admin-fold"'+(' open' if torneo==t['id'] or focus.startswith('fixture-'+t['id']+'-') else '')+'><summary><div><strong>'+esc(t["name"])+'</strong><small>'+esc(t["date"])+' · '+str(len(t["teams"]))+' equipos · '+str(len(t["teams"])-len(t["_ea_links"]))+' EA pendientes</small></div></summary><div class="admin-fold-body">')
+        parts.append('<details class="admin-fold"'+(' open' if torneo==t['id'] or focus.startswith('fixture-'+t['id']+'-') else '')+'><summary><div><strong>'+esc(t["name"])+'</strong><small>'+esc(t["date"])+' · '+str(len(t["teams"]))+' equipos · '+('BORRADOR · ' if t.get("draft") else '')+str(len(t["teams"])-len(t["_ea_links"]))+' EA pendientes</small></div></summary><div class="admin-fold-body">')
         parts.append('<form method="post" action="/admin/relampagos/delete" onsubmit="return confirm(\'¿Eliminar definitivamente este relámpago y sus resultados?\')"><input type="hidden" name="id" value="'+esc(t["id"])+'"><button style="color:#ff7777">Eliminar relámpago</button></form>')
         parts.append('<div class="admin-tools" style="margin:15px 0"><a style="display:inline-block;background:#e7c780;color:#17130a;border-radius:30px;padding:12px 20px;font-weight:750" href="/admin/relampagos/'+esc(t["id"])+'/copia.png">Generar foto</a><a href="/admin/relampagos/'+esc(t["id"])+'/copia.json">Descargar copia JSON</a></div><p class="admin-note">Guarda el PNG original para recuperar este torneo si se elimina.</p>')
         parts.append(tournament_settings(t))
-        if "league" in t and not t.get("cups") and not any(m["score"] is not None for m in all_matches(t)):
+        if t.get("draft"):
+            parts.append('<p style="color:#e8c479">Borrador privado · distribución provisional. El botón confirma todos los relámpagos de este lote por ELO, una vez vinculados todos los equipos.</p><form method="post" action="/admin/relampagos/confirm" onsubmit="return confirm(\'¿Verificar el ELO y publicar todos los relámpagos de este lote?\')">'+fields_html({"id":t["id"],"csrf":signature("confirm-draft:"+t["id"])})+'<button>Verificar ELO y confirmar relámpago</button></form>')
+        if "draft" not in t and t.get("batch") and "elo" in t and "league" in t and not t.get("cups") and not any(m["score"] is not None for m in all_matches(t)):
+            parts.append('<form method="post" action="/admin/relampagos/prepare" onsubmit="return confirm(\'¿Volver a preparar este lote? Se ocultará hasta que lo confirmes.\')">'+fields_html({"id":t["id"],"csrf":signature("prepare-draft:"+t["id"])})+'<button>Preparar y verificar ELO antes de publicar</button></form>')
+        if not t.get("draft") and "league" in t and not t.get("cups") and not any(m["score"] is not None for m in all_matches(t)):
             parts.append('<form method="post" action="/admin/relampagos/regenerate-groups" onsubmit="return confirm(\'¿Regenerar los grupos y horarios? Se conservarán los equipos, las vinculaciones EA y el mismo torneo.\')">'+fields_html({"id":t["id"],"version":result_version({k:v for k,v in t.items() if k!="_ea_links"})})+'<label>Modalidad <select name="format"><option value="groups_double">Relámpago de Grupos Doble</option><option value="groups">Relámpago de Grupos</option></select></label><button>Regenerar relámpago</button></form>')
-        parts.append('<article style="border:1px solid #9d824a;border-radius:16px;padding:18px;margin:12px 0"><h3>Verificación de equipos EA · '+str(len(t["_ea_links"]))+'/'+str(len(t["teams"]))+'</h3><p>Vincula los equipos pendientes por nombre o ID sin cambiar el calendario ni los resultados.</p>')
+        parts.append('<article style="border:1px solid #9d824a;border-radius:16px;padding:18px;margin:12px 0"><h3>Verificación de equipos EA · '+str(len(t["_ea_links"]))+'/'+str(len(t["teams"]))+'</h3><p>Vincula los equipos pendientes por nombre o ID. En borrador, los cruces son provisionales; después de confirmar, no se reorganizan.</p>')
         for team in t["teams"]:
             parts.append('<div class="lt-team-row"><strong>'+team_label(t,team)+'</strong><form method="get" action="/admin/relampagos/verify">'+fields_html({"id":t["id"],"team":team})+'<button>Buscar nombre o ID EA</button></form><form method="post" action="/admin/relampagos/rename-team">'+fields_html({"id":t["id"],"team":team})+'<input aria-label="Nombre visible de '+esc(team)+'" name="name" required maxlength="100" value="'+esc(team)+'"><button>Corregir nombre</button></form></div>')
         parts.append('</article>')
+        if t.get('draft'):
+            parts.append('<p>Los partidos estarán disponibles después de confirmar.</p></div></details>')
+            continue
         if "league" in t:
             parts.append('<h3>Fase de liga · 3 jornadas</h3>')
             if any(m["score"] is None for day in t["league"] for m in day):
@@ -611,7 +620,7 @@ async def create_tournament(req:Request):
         tournaments=[]
         for i,group in enumerate(groups):
             seed=list(group)
-            tournaments.append(dict(id=secrets.token_hex(8),batch=batch,group_number=i+1,tier=tier,name=name if len(groups)==1 else f"{name} {i+1}",date=f["date"],start=f["start"],close=f["close"],teams=group,league=[] if group_mode else league_schedule(group,start,interval),cups=[],sizes=[4] if group_mode else cup_sizes(len(group),int(mode)),seed=seed,elo={team:ratings[team] for team in group if team in ratings},interval=interval,margin=10 if f.get("margin")=="10" else 7))
+            tournaments.append(dict(id=secrets.token_hex(8),batch=batch,draft=True,group_number=i+1,tier=tier,name=name if len(groups)==1 else f"{name} {i+1}",date=f["date"],start=f["start"],close=f["close"],teams=group,league=[] if group_mode else league_schedule(group,start,interval),cups=[],sizes=[4] if group_mode else cup_sizes(len(group),int(mode)),seed=seed,elo={team:ratings[team] for team in group if team in ratings},interval=interval,margin=10 if f.get("margin")=="10" else 7))
             if group_mode:
                 setup_group_format(tournaments[-1],mode,start)
             if multi:tournaments[-1]["creation_mode"]="groups_multi"
@@ -627,7 +636,111 @@ async def create_tournament(req:Request):
                     if team in found:
                         c.execute("INSERT INTO tournament_links(tournament,team,club_id) VALUES(?,?,?)",(t["id"],team,found[team]))
     finally: c.close()
-    return RedirectResponse(admin_tournament_url(tournaments[0]["id"]) if len(tournaments)==1 else "/admin/relampagos",303)
+    return RedirectResponse(admin_tournament_url(tournaments[0]["id"]),303)
+
+
+
+@router.post("/admin/relampagos/prepare")
+async def prepare_existing_tournament(req:Request):
+    f=await form(req)
+    tid=f.get("id","")
+    if not hmac.compare_digest(f.get("csrf",""),signature("prepare-draft:"+tid)):raise HTTPException(403)
+    c=database()
+    try:
+        with c:
+            c.execute("BEGIN IMMEDIATE")
+            rows=[json.loads(row[0]) for row in c.execute("SELECT payload FROM lightning_tournaments")]
+            selected=next((t for t in rows if t["id"]==tid),None)
+            if not selected or not selected.get("batch"):raise ValueError("No es un lote de creación por ELO.")
+            group=[t for t in rows if t.get("batch")==selected["batch"]]
+            now=datetime.now(ZoneInfo("Europe/Madrid")).replace(tzinfo=None)
+            for t in group:
+                if ("draft" in t or "elo" not in t or "league" not in t or t.get("cups") or
+                    any(m.get("score") is not None or m.get("ea_match_id") or m.get("reset_review") or datetime.fromisoformat(m["time"])<=now for m in all_matches(t)) or has_reports(c,t["id"])):
+                    raise ValueError("El lote ya se confirmó, inició o tiene resultados. No se modificará.")
+            for t in group:
+                t["draft"]=True
+                c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(t,ensure_ascii=False),t["id"]))
+    except (ValueError,TypeError,KeyError) as e:return fail(str(e))
+    finally:c.close()
+    return RedirectResponse(admin_tournament_url(tid),303)
+
+
+def draft_batch(c,tid):
+    """Read the entire batch and its links under the caller's transaction."""
+    rows=[json.loads(row[0]) for row in c.execute("SELECT payload FROM lightning_tournaments")]
+    selected=next((t for t in rows if t["id"]==tid),None)
+    if not selected or not selected.get("draft"):raise ValueError("El relámpago no está en borrador.")
+    batch=selected.get("batch")
+    group=sorted((t for t in rows if t.get("batch")==batch) if batch else [selected],key=lambda t:t.get("group_number",1))
+    links={}
+    keys=set()
+    for t in group:
+        if not t.get("draft") or t.get("cups") or any(m.get("score") is not None or m.get("ea_match_id") or m.get("reset_review") for m in all_matches(t)) or has_reports(c,t["id"]):
+            raise ValueError("El lote contiene un torneo publicado o con resultados. No se modificará.")
+        current=dict((row[0],row[1]) for row in c.execute("SELECT team,club_id FROM tournament_links WHERE tournament=?",(t["id"],)))
+        for team in t["teams"]:
+            key=unicodedata.normalize("NFKC",team).casefold()
+            if key in keys:raise ValueError("Hay nombres duplicados en el lote: "+team)
+            keys.add(key)
+            links[team]=current.get(team)
+    missing=[team for team,cid in links.items() if not cid]
+    if missing:raise ValueError("Vincula primero estos equipos: "+", ".join(missing))
+    ids=list(links.values())
+    duplicates=[team for team,cid in links.items() if ids.count(cid)>1]
+    if duplicates:raise ValueError("Corrige los IDs EA duplicados del lote: "+", ".join(duplicates))
+    return group,links
+
+
+def draft_ratings(links):
+    from captains import club_skill_rating
+    def resolve(cid):
+        try:return club_skill_rating(cid)
+        except Exception:return None
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        ratings=dict(zip(links,pool.map(resolve,links.values())))
+    missing=[team for team,rating in ratings.items() if rating is None]
+    if missing:raise ValueError("EA no devuelve el ELO de: "+", ".join(missing)+". Los borradores siguen guardados; vuelve a intentar.")
+    return ratings
+
+
+@router.post("/admin/relampagos/confirm")
+async def confirm_tournament(req:Request):
+    f=await form(req)
+    from captains import db as links_db
+    tid=f.get("id","")
+    if not hmac.compare_digest(f.get("csrf",""),signature("confirm-draft:"+tid)):raise HTTPException(403)
+    c=links_db()
+    try:
+        try:
+            # Release the DB connection before network lookups.
+            group,links=draft_batch(c,tid)
+        finally:c.close()
+        ratings=await asyncio.to_thread(draft_ratings,links)
+        c=links_db()
+        try:
+            with c:
+                c.execute("BEGIN IMMEDIATE")
+                current,current_links=draft_batch(c,tid)
+                if current!=group or current_links!=links:raise ValueError("El lote cambió durante la consulta EA. Confirma de nuevo.")
+                ordered=sorted(links,key=lambda team:(-ratings[team],int(links[team])))
+                offset=0
+                for t in current:
+                    size=len(t["teams"])
+                    seed=ordered[offset:offset+size];offset+=size
+                    t.update(teams=seed,seed=seed,elo={team:ratings[team] for team in seed},draft=False)
+                    start=datetime.fromisoformat(t["date"]+"T"+t["start"])
+                    if t.get("format") in ("groups","groups_double"):
+                        setup_group_format(t,t["format"],start)
+                    else:
+                        t["league"]=league_schedule(seed,start,t["interval"])
+                    c.execute("DELETE FROM tournament_links WHERE tournament=?",(t["id"],))
+                    c.executemany("INSERT INTO tournament_links(tournament,team,club_id) VALUES(?,?,?)",[(t["id"],team,links[team]) for team in seed])
+                    c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(t,ensure_ascii=False),t["id"]))
+        finally:c.close()
+    except ValueError as e:return fail(str(e))
+    return RedirectResponse(admin_tournament_url(tid),303)
+
 
 def correct_result(t,rounds,m,cup,r,i,a,b,tie,c):
     """Correct an existing result without resetting or replacing any played match."""
@@ -678,6 +791,7 @@ async def record_result(req:Request):
         row=c.execute("SELECT payload FROM lightning_tournaments WHERE id=?",(f.get("id",""),)).fetchone()
         if not row: return fail("Torneo no encontrado.")
         t=json.loads(row[0])
+        if t.get("draft"):return fail("Confirma el relámpago antes de reportar resultados.")
         r,i=int(f["round"]),int(f["match"])
         if r<0 or i<0: raise ValueError("Partido inválido.")
         cup=int(f.get("cup","0"))
@@ -726,6 +840,7 @@ async def draw_pending(req:Request):
         row=c.execute("SELECT payload FROM lightning_tournaments WHERE id=?",(f.get("id",""),)).fetchone()
         if not row: return fail("Torneo no encontrado.")
         t=json.loads(row[0])
+        if t.get("draft"):return fail("Confirma el relámpago antes de reportar resultados.")
         if not can_draw_pending(t): return fail("Disponible a partir de las 23:30.")
         for day in t.get("league",[]):
             for m in day:
@@ -763,7 +878,7 @@ async def admin_search_match(req:Request):
     try:
         cup,r,i=int(f["cup"]),int(f["round"]),int(f["match"])
         if cup < -1 or r<0 or i<0: raise ValueError("Partido inválido.")
-        t=next(t for t in get_all() if t["id"]==f["id"])
+        t=next(t for t in get_all() if t["id"]==f["id"] and not t.get("draft"))
         rounds=t["league"] if cup==-1 else (t["cups"][cup]["rounds"] if "league" in t else t["rounds"] if cup==0 else [])
         m=rounds[r][i]
         if not m["a"] or not m["b"]: return fail("Partido pendiente de equipos.")
