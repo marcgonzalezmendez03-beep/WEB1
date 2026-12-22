@@ -123,6 +123,13 @@ def group_plan(t):
     if not groups:return []
     def cross(name,a,b,i=0):
         return dict(name=name,pairs=[[[a,i],[b,i+1]],[[b,i],[a,i+1]]])
+    # Explicit exception for the existing 22 December Gold tournament:
+    # keep its original groups and league fixtures; only change qualification.
+    # Do not reinterpret a bracket already generated under the former rules.
+    if (t.get("id")=="ee5829cbefe533db" and t.get("format")=="groups_double"
+            and len(groups)==2 and min(map(len,groups))>=2
+            and (not t.get("cups") or [cup["name"] for cup in t["cups"]]==["Relámpago Gold"])):
+        return [cross("Relámpago Gold",0,1)]
     if t.get("format")=="groups_double":
         if len(groups)==4:
             return [cross("Relámpago 1",0,1),cross("Relámpago 2",2,3)]
