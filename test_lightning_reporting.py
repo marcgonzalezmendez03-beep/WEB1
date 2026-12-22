@@ -64,23 +64,51 @@ class ReportControls(unittest.TestCase):
         self.assertEqual(found[0]["name"],"Mi RELÁMPAGO SILVER")
         self.assertEqual(found[0]["tier"],"Silver")
 
-    def test_elo_creation_orders_bands_and_never_saves_missing_rating(self):
+    def test_elo_creation_keeps_pending_teams_and_can_link_later(self):
         names=[f"Club Elo {i}" for i in (4,1,7,2,8,3,6,5)]
         before={t["id"]:t for t in lightning.get_all()}
         payload=dict(raw="\n".join(names),name="Relámpago ELO",tier="Gold",date="2026-12-25",start="22:20",close="19:00",interval="20",format="groups_double",group_size="4")
-        with patch.object(captains,"search",side_effect=lambda name:[(name.split()[-1],name)]),patch.object(captains,"club_skill_rating",side_effect=lambda cid:None if cid=="1" else 1000+int(cid)):
-            result=self.admin.post("/admin/relampagos/create",data=payload,follow_redirects=False)
-        self.assertEqual(result.status_code,400)
-        self.assertIn("Club Elo 1",result.text)
-        self.assertEqual({t["id"]:t for t in lightning.get_all()},before)
-        with patch.object(captains,"search",side_effect=lambda name:[(name.split()[-1],name)]),patch.object(captains,"club_skill_rating",side_effect=lambda cid:1000+int(cid)):
+        with patch.object(captains,"search",side_effect=lambda name:[] if name.endswith(" 1") else [(name.split()[-1],name)]),patch.object(captains,"search_expanded",return_value=[]),patch.object(captains,"club_skill_rating",side_effect=lambda cid:None if cid=="2" else 1000+int(cid)):
             result=self.admin.post("/admin/relampagos/create",data=payload,follow_redirects=False)
         self.assertEqual(result.status_code,303,result.text)
         created=[t for t in lightning.get_all() if t["id"] not in before]
-        self.assertEqual([t["teams"] for t in created],[[f"Club Elo {i}" for i in (8,7,6,5)],[f"Club Elo {i}" for i in (4,3,2,1)]])
-        for t in created:
-            self.assertEqual(t["seed"],t["teams"])
-            self.assertEqual([t["elo"][team] for team in t["teams"]],sorted(t["elo"].values(),reverse=True))
+        self.assertEqual([t["teams"] for t in created],[[f"Club Elo {i}" for i in (8,7,6,5)],[f"Club Elo {i}" for i in (4,3,1,2)]])
+        pending=created[1]
+        self.assertEqual(pending["elo"],{"Club Elo 4":1004,"Club Elo 3":1003})
+        with closing(captains.db()) as c:
+            links=dict(c.execute("SELECT team,club_id FROM tournament_links WHERE tournament=?",(pending["id"],)).fetchall())
+        self.assertEqual(links,{"Club Elo 4":"4","Club Elo 3":"3","Club Elo 2":"2"})
+        self.assertIn("EA pendiente",self.admin.get("/admin/relampagos").text)
+        with patch.object(captains,"search_expanded",return_value=[("1","Club Elo 1")]):
+            response=self.admin.post("/admin/relampagos/verify",data={"id":pending["id"],"team":"Club Elo 1","cid":"1","q":"1"},follow_redirects=False)
+        self.assertEqual(response.status_code,303,response.text)
+        self.assertEqual(next(t for t in lightning.get_all() if t["id"]==pending["id"]),pending)
+        with closing(captains.db()) as c:
+            self.assertEqual(c.execute("SELECT club_id FROM tournament_links WHERE tournament=? AND team=?",(pending["id"],"Club Elo 1")).fetchone()[0],"1")
+
+    def test_duplicate_ids_remain_unlinked_and_all_unknown_teams_are_kept(self):
+        names=["Club Alpha","Club Beta","Club Gamma","Club Delta"]
+        with patch.object(captains,"search",side_effect=lambda name:[("1",name)] if name in names[:2] else []),patch.object(captains,"search_expanded",return_value=[]),patch.object(captains,"club_skill_rating",return_value=1500):
+            ordered,found,ratings=lightning.rank_teams(names,{})
+        self.assertEqual(ordered,names)
+        self.assertEqual(found,{})
+        self.assertEqual(ratings,{})
+
+    def test_create_100_teams_even_when_ea_finds_none(self):
+        names=[f"Equipo {i}" for i in range(1,101)]
+        before={t["id"] for t in lightning.get_all()}
+        payload=dict(raw="\n".join(names),name="Relámpago 100",tier="Gold",date="2026-12-25",start="22:20",close="19:00",interval="20",format="groups")
+        with patch.object(captains,"search",return_value=[]),patch.object(captains,"search_expanded",return_value=[]):
+            result=self.admin.post("/admin/relampagos/create",data=payload,follow_redirects=False)
+        self.assertEqual(result.status_code,303,result.text)
+        created=[t for t in lightning.get_all() if t["id"] not in before]
+        self.assertEqual(len(created),1)
+        self.assertEqual(created[0]["teams"],names)
+        self.assertEqual(created[0]["elo"],{})
+        self.assertEqual(len(created[0]["league"]),3)
+        self.assertTrue(all(len(day)==50 for day in created[0]["league"]))
+        with closing(captains.db()) as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM tournament_links WHERE tournament=?",(created[0]["id"],)).fetchone()[0],0)
 
     def test_multi_eight_independent_tournaments_by_elo(self):
         names=[f"Multi Club {i}" for i in range(1,25)]
