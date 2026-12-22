@@ -53,6 +53,22 @@ def club_by_id(cid):
     name=row.get("clubName") or row.get("name")
     return [(cid,str(name))] if name else []
 
+def club_skill_rating(cid):
+    """Read the actual EA skillRating; missing/invalid is not a fabricated zero."""
+    raw=ea("clubs/overallStats",{"clubIds":cid})
+    if isinstance(raw,dict):
+        row=raw.get(cid,raw)
+        if not isinstance(row,dict):return None
+        rows=[row]
+    elif isinstance(raw,list):rows=raw
+    else:return None
+    matches=[row for row in rows if isinstance(row,dict) and str(row.get("clubId",""))==cid]
+    if len(matches)!=1:return None
+    value=matches[0].get("skillRating")
+    if isinstance(value,bool) or not re.fullmatch(r"[0-9]+",str(value)):return None
+    return int(value)
+
+
 def club_key(q):
     return "".join(ch for ch in unicodedata.normalize("NFKD",q.casefold()) if ch.isalnum())
 
@@ -716,3 +732,4 @@ async def reset_match(req:Request,tid:str,cup:int,r:int,i:int):
     if "application/json" in req.headers.get("accept",""):
         return JSONResponse({"status":status,"message":SYNC_MESSAGES[status]},headers={"Cache-Control":"no-store"})
     return RedirectResponse(admin_fixture_url(tid,cup,r,i,status) if f.get("panel") else f"/relampagos/partido/{tid}/{cup}/{r}/{i}?sync={status}#reportes",303)
+

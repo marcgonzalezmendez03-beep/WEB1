@@ -56,13 +56,31 @@ class ReportControls(unittest.TestCase):
         return self.admin.post(url+"/reiniciar",data={"csrf":access["csrf"],"version":access["versions"][key]},headers={"Accept":"application/json"})
 
     def test_creation_keeps_exact_custom_name_and_tier(self):
-        with patch.object(captains,"search",return_value=[]):
+        with patch.object(captains,"search",side_effect=lambda name:[(name.split()[-1],name)]), patch.object(captains,"club_skill_rating",return_value=1500):
             response=self.admin.post("/admin/relampagos/create",data={"raw":"\n".join("Club "+str(i) for i in range(1,9)),"name":"Mi RELÁMPAGO SILVER","tier":"Silver","date":"2026-12-25","start":"22:00","close":"19:00","interval":"20","format":"groups"},follow_redirects=False)
         self.assertEqual(response.status_code,303)
         found=[t for t in lightning.get_all() if t["id"]!="test"]
         self.assertEqual(len(found),1)
         self.assertEqual(found[0]["name"],"Mi RELÁMPAGO SILVER")
         self.assertEqual(found[0]["tier"],"Silver")
+
+    def test_elo_creation_orders_bands_and_never_saves_missing_rating(self):
+        names=[f"Club Elo {i}" for i in (4,1,7,2,8,3,6,5)]
+        before={t["id"]:t for t in lightning.get_all()}
+        payload=dict(raw="\n".join(names),name="Relámpago ELO",tier="Gold",date="2026-12-25",start="22:20",close="19:00",interval="20",format="groups_double",group_size="4")
+        with patch.object(captains,"search",side_effect=lambda name:[(name.split()[-1],name)]),patch.object(captains,"club_skill_rating",side_effect=lambda cid:None if cid=="1" else 1000+int(cid)):
+            result=self.admin.post("/admin/relampagos/create",data=payload,follow_redirects=False)
+        self.assertEqual(result.status_code,400)
+        self.assertIn("Club Elo 1",result.text)
+        self.assertEqual({t["id"]:t for t in lightning.get_all()},before)
+        with patch.object(captains,"search",side_effect=lambda name:[(name.split()[-1],name)]),patch.object(captains,"club_skill_rating",side_effect=lambda cid:1000+int(cid)):
+            result=self.admin.post("/admin/relampagos/create",data=payload,follow_redirects=False)
+        self.assertEqual(result.status_code,303,result.text)
+        created=[t for t in lightning.get_all() if t["id"] not in before]
+        self.assertEqual([t["teams"] for t in created],[[f"Club Elo {i}" for i in (8,7,6,5)],[f"Club Elo {i}" for i in (4,3,2,1)]])
+        for t in created:
+            self.assertEqual(t["seed"],t["teams"])
+            self.assertEqual([t["elo"][team] for team in t["teams"]],sorted(t["elo"].values(),reverse=True))
 
     def test_batch_groups_splits_list_into_eights_and_plays_each_tournament(self):
         for count in (8,16,24):
@@ -71,7 +89,7 @@ class ReportControls(unittest.TestCase):
                 before={t["id"]:t for t in lightning.get_all()}
                 payload=dict(raw="\n".join(names),name=f"RELÁMPAGO GOLD {count}",tier="Gold",date="2026-12-25",start="22:20",close="19:00",interval="20",format="groups",group_size="8")
                 clubs={name:str(1000+i) for i,name in enumerate(names)}
-                with patch.object(captains,"search",side_effect=lambda name:[(clubs[name],name)]) as search:
+                with patch.object(captains,"search",side_effect=lambda name:[(clubs[name],name)]) as search, patch.object(captains,"club_skill_rating",side_effect=lambda cid:3000-int(cid)):
                     response=self.admin.post("/admin/relampagos/create",data=payload,follow_redirects=False)
                 self.assertEqual(response.status_code,303,response.text)
                 self.assertEqual(search.call_count,count)
@@ -136,7 +154,7 @@ class ReportControls(unittest.TestCase):
                 names=[f"Flexible {count} Club {i:03}" for i in range(count)]
                 before={t["id"]:t for t in lightning.get_all()}
                 payload=dict(raw="\n".join(names),name=f"Relámpago {count}",tier="Gold",date="2026-12-25",start="22:20",close="19:00",interval="20",format="groups")
-                with patch.object(captains,"search",return_value=[]):
+                with patch.object(captains,"search",side_effect=lambda name:[(str(int(name.split()[-1])+1),name)]), patch.object(captains,"club_skill_rating",side_effect=lambda cid:3000-int(cid)):
                     response=self.admin.post("/admin/relampagos/create",data=payload,follow_redirects=False)
                 self.assertEqual(response.status_code,303,response.text)
                 created=[t for t in lightning.get_all() if t["id"] not in before]
@@ -170,7 +188,7 @@ class ReportControls(unittest.TestCase):
     def test_groups_reject_odd_invalid_sizes_and_allow_custom_batches(self):
         before=lightning.get_all()
         payload=dict(raw="\n".join(f"Club {i}" for i in range(24)),name="Relámpago prueba",tier="Gold",date="2026-12-25",start="22:20",close="19:00",interval="20",format="groups")
-        with patch.object(captains,"search",return_value=[]) as search:
+        with patch.object(captains,"search",side_effect=lambda name:[(str(int(name.split()[-1])+1),name)]) as search, patch.object(captains,"club_skill_rating",return_value=1500):
             for size in ("6","9","130","10"):
                 result=self.admin.post("/admin/relampagos/create",data=dict(payload,group_size=size),follow_redirects=False)
                 self.assertEqual(result.status_code,400,result.text)
@@ -389,4 +407,5 @@ class ReportControls(unittest.TestCase):
         self.assertEqual(self.read(),self.t)
 
 if __name__=='__main__':unittest.main()
+
 
