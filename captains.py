@@ -173,11 +173,14 @@ def tournament_crests(links):
 
 
 @router.get("/api/relampagos/{tid}/escudos")
-def lightning_crests(tid:str):
+def lightning_crests(req:Request,tid:str):
     with closing(db()) as c:
-        if not c.execute("SELECT 1 FROM lightning_tournaments WHERE id=?",(tid,)).fetchone():raise HTTPException(404)
+        row=c.execute("SELECT payload FROM lightning_tournaments WHERE id=?",(tid,)).fetchone()
+        if not row:raise HTTPException(404)
+        draft=json.loads(row[0]).get("draft")
+        if draft and not authorized(req):raise HTTPException(404)
         links={row["team"]:row["club_id"] for row in c.execute("SELECT team,club_id FROM tournament_links WHERE tournament=?",(tid,))}
-    return JSONResponse({"teams":tournament_crests(links)},headers={"Cache-Control":"public, max-age=30"})
+    return JSONResponse({"teams":tournament_crests(links)},headers={"Cache-Control":"no-store" if draft else "public, max-age=30"})
 
 
 def tournament_phases(t):
@@ -190,7 +193,9 @@ def report_access(req:Request,tid:str):
     with closing(db()) as c:
         row=c.execute("SELECT payload FROM lightning_tournaments WHERE id=?",(tid,)).fetchone()
         if not row:raise HTTPException(404)
-        t=json.loads(row[0]);club=c.execute("SELECT club_id FROM captain_links WHERE username=? AND approved=1",(u,)).fetchone() if u and not admin else None
+        t=json.loads(row[0]);
+        if t.get("draft"):raise HTTPException(404)
+        club=c.execute("SELECT club_id FROM captain_links WHERE username=? AND approved=1",(u,)).fetchone() if u and not admin else None
         teams={r[0] for r in c.execute("SELECT team FROM tournament_links WHERE tournament=? AND club_id=?",(tid,club[0]))} if club else set()
     allowed=[f"{ci}/{r}/{i}" for ci,rounds in tournament_phases(t) for r,day in enumerate(rounds) for i,m in enumerate(day) if m.get("a") and m.get("b") and not m.get("bye") and (admin or (m.get("score") is None and (m["a"] in teams or m["b"] in teams)))]
     versions={f"{ci}/{r}/{i}":result_version(m) for ci,rounds in tournament_phases(t) for r,day in enumerate(rounds) for i,m in enumerate(day)} if admin else {}
@@ -235,6 +240,7 @@ def profile(req:Request,q:str=""):
                 s+='<p>EA no disponible ('+esc("HTTP "+str(status) if status else type(exc).__name__)+'). Vuelve a intentarlo.</p>'
     s+='</article><article><h2>Mis partidos</h2>'
     for t in get_all():
+        if t.get("draft"):continue
         teams={a["team"] for a in assigned if a["tournament"]==t["id"]}
         phases=([(-1,t["league"])] if "league" in t else [(0,t.get("rounds",[]))])+[(ci,cup["rounds"]) for ci,cup in enumerate(t.get("cups",[]))]
         for ci,rounds in phases:
@@ -467,6 +473,7 @@ def matched_players(rows,mid,a,b,score,when,margin,interval):
 
 
 def sync_fixture(snapshot,m,links,cache,now,explicit=False,verify_existing=False):
+    if snapshot.get("draft"):return "changed"
     if not m["a"] or not m["b"] or m.get("bye"):return "changed"
     existing=m["score"] is not None
     review=bool(m.get("reset_review"))
@@ -520,6 +527,7 @@ def sync_fixture(snapshot,m,links,cache,now,explicit=False,verify_existing=False
         row=c.execute("SELECT payload FROM lightning_tournaments WHERE id=?",(snapshot["id"],)).fetchone()
         if not row:return "changed"
         t=json.loads(row[0])
+        if t.get("draft"):return "changed"
         targets=[x for x in fixtures(t) if x["a"]==m["a"] and x["b"]==m["b"] and x["time"]==m["time"]]
         if len(targets)!=1:return "changed"
         target=targets[0]
@@ -556,6 +564,7 @@ def sync_fixture(snapshot,m,links,cache,now,explicit=False,verify_existing=False
 def sync_once(only=None,verify_existing=False):
     now=datetime.now(TZ); cache={}
     for snapshot in get_all():
+        if snapshot.get("draft"):continue
         if only and snapshot["id"]!=only[0]:continue
         with closing(db()) as c:
             links={r["team"]:r["club_id"] for r in c.execute("SELECT * FROM tournament_links WHERE tournament=?",(snapshot["id"],))}
@@ -581,6 +590,7 @@ def match_context(c,req,tid,cup,r,i):
     row=c.execute("SELECT payload FROM lightning_tournaments WHERE id=?",(tid,)).fetchone()
     if not row:raise HTTPException(404)
     t=json.loads(row[0])
+    if t.get("draft"):raise HTTPException(404)
     try:
         if min(r,i)<0 or cup < -1:raise IndexError()
         rounds=t["league"] if cup==-1 else (t["cups"][cup]["rounds"] if "league" in t else t["rounds"] if cup==0 else [])
