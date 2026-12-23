@@ -60,7 +60,7 @@ class PostgreSQLCurrent(unittest.TestCase):
                     self.assertEqual(c.execute("SELECT image FROM roster_portraits WHERE id=?",("test-portrait",)).fetchone()[0],b"\x00\x01\xff")
                 fields=dict(report.fields,match=1)
                 with patch.object(captains,"ea",return_value=[report.raw("3","4",score=(7,0))]):
-                    resp=report.admin.post("/admin/relampagos/search-match",data=fields,follow_redirects=True)
+                    resp=report.choose_ea(report.admin,report.url[:-1]+"1",admin_panel.signature("captain-form:admin"),"ea-1")
                 self.assertIn("Partido sincronizado con EA",resp.text)
                 current=lightning.get_all()[0]
                 self.assertEqual(current["league"][0][1]["score"],[7,0])

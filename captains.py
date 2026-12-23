@@ -9,7 +9,7 @@ from urllib.request import Request as URLRequest, urlopen
 from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import RedirectResponse, JSONResponse
 from admin_panel import conn, guard, page, session_user, hash_password, signature, authorized
-from lightning import database, get_all, qualify, advance, result_version, admin_fixture_url, edit_result_form, report_styles, crest_placeholder, correct_result
+from lightning import database, get_all, qualify, advance, result_version, admin_fixture_url, edit_result_form, report_styles, crest_placeholder, correct_result, clear_result, reconcile_qualification, reconcile_rounds
 router=APIRouter()
 TZ=ZoneInfo("Europe/Madrid")
 def esc(v): return html.escape(str(v if v is not None else ""),quote=True)
@@ -184,7 +184,7 @@ def lightning_crests(req:Request,tid:str):
 
 
 def tournament_phases(t):
-    return ([(-1,t["league"])] if "league" in t else [(0,t.get("rounds",[]))])+[(ci,cup["rounds"]) for ci,cup in enumerate(t.get("cups",[]))]
+    return ([(-1,t["league"])] if "league" in t else [(0,t.get("rounds",[]))])+[(ci,cup["rounds"]) for ci,cup in enumerate(t.get("cups",[])) if not t.get("qualification_pending")]
 
 
 @router.get("/api/relampagos/{tid}/report-access")
@@ -197,7 +197,7 @@ def report_access(req:Request,tid:str):
         if t.get("draft"):raise HTTPException(404)
         club=c.execute("SELECT club_id FROM captain_links WHERE username=? AND approved=1",(u,)).fetchone() if u and not admin else None
         teams={r[0] for r in c.execute("SELECT team FROM tournament_links WHERE tournament=? AND club_id=?",(tid,club[0]))} if club else set()
-    allowed=[f"{ci}/{r}/{i}" for ci,rounds in tournament_phases(t) for r,day in enumerate(rounds) for i,m in enumerate(day) if m.get("a") and m.get("b") and not m.get("bye") and (admin or (m.get("score") is None and (m["a"] in teams or m["b"] in teams)))]
+    allowed=[f"{ci}/{r}/{i}" for ci,rounds in tournament_phases(t) for r,day in enumerate(rounds) for i,m in enumerate(day) if m.get("a") and m.get("b") and not m.get("bye") and (admin or (m.get("score") is None and not m.get("reset_review") and (m["a"] in teams or m["b"] in teams)))]
     versions={f"{ci}/{r}/{i}":result_version(m) for ci,rounds in tournament_phases(t) for r,day in enumerate(rounds) for i,m in enumerate(day)} if admin else {}
     return JSONResponse({"authenticated":bool(u),"admin":admin,"allowed":allowed,"versions":versions,"csrf":signature("captain-form:"+u) if allowed and u else None},headers={"Cache-Control":"no-store"})
 
@@ -242,7 +242,7 @@ def profile(req:Request,q:str=""):
     for t in get_all():
         if t.get("draft"):continue
         teams={a["team"] for a in assigned if a["tournament"]==t["id"]}
-        phases=([(-1,t["league"])] if "league" in t else [(0,t.get("rounds",[]))])+[(ci,cup["rounds"]) for ci,cup in enumerate(t.get("cups",[]))]
+        phases=([(-1,t["league"])] if "league" in t else [(0,t.get("rounds",[]))])+[(ci,cup["rounds"]) for ci,cup in enumerate(t.get("cups",[])) if not t.get("qualification_pending")]
         for ci,rounds in phases:
             for r,day in enumerate(rounds):
                 for i,m in enumerate(day):
@@ -389,14 +389,15 @@ SYNC_MESSAGES = {
     "unavailable": "El sincronizado no está disponible. EA no ha respondido correctamente. Puedes hacerlo manual.",
     "unlinked": "El sincronizado no está disponible. Falta vincular uno o ambos equipos reales en EA. Puedes hacerlo manual.",
     "too_early": "El sincronizado no está disponible. El partido aún no ha comenzado.",
-    "ambiguous": "El sincronizado no está disponible. Hay varias coincidencias posibles. Puedes hacerlo manual.",
+    "ambiguous": "Hay varias coincidencias posibles. Elige el partido correcto o introduce el marcador manualmente.",
     "used": "El partido de EA ya está asociado a otro encuentro. Puedes hacerlo manual.",
     "different": "EA devuelve un marcador distinto al guardado. No se ha cambiado el resultado. Revisa y modifica el marcador manualmente.",
     "tie": "EA devuelve un empate en una eliminatoria. Indica el ganador del desempate manualmente.",
-    "reset": "Resultado reiniciado. Puedes sincronizarlo con EA o reportarlo manualmente.",
+    "reset": "Resultado reiniciado. Marcador vacío. Elige otro partido EA o introduce el resultado manualmente.",
     "review": "Resultado abierto en revisión. Se conserva el marcador anterior para proteger los cruces existentes. Puedes volver a sincronizar o editar.",
     "protected": "El nuevo marcador cambiaría cruces ya publicados o partidos iniciados. Se conserva el resultado anterior.",
     "changed": "El partido o sus clubes han cambiado durante la búsqueda. Actualiza y vuelve a intentarlo.",
+    "choices": "Selecciona un encuentro real de EA. No se ha modificado el marcador.",
 }
 
 
@@ -472,54 +473,96 @@ def matched_players(rows,mid,a,b,score,when,margin,interval):
     return output
 
 
-def sync_fixture(snapshot,m,links,cache,now,explicit=False,verify_existing=False):
-    if snapshot.get("draft"):return "changed"
-    if not m["a"] or not m["b"] or m.get("bye"):return "changed"
-    existing=m["score"] is not None
-    review=bool(m.get("reset_review"))
-    if review and not explicit:return "changed"
-    if existing and not verify_existing:return "already" if m.get("source")=="EA" else "changed"
-    if existing and not review and m.get("source")=="EA" and m.get("ea_match_id") and "ea_stats" in m:return "already"
+def used_ea_ids(c, target=None):
+    """Also protect legacy payloads that predate the global ea_used index."""
+    used={str(row[0]) for row in c.execute("SELECT match_id FROM ea_used")}
+    for row in c.execute("SELECT payload FROM lightning_tournaments"):
+        for m in fixtures(json.loads(row[0])):
+            if m.get("ea_match_id"):used.add(str(m["ea_match_id"]))
+    # The current fixture can explicitly verify its own existing evidence.
+    if target and target.get("ea_match_id"):
+        mid=str(target["ea_match_id"])
+        count=sum(str(m.get("ea_match_id",""))==mid for row in c.execute("SELECT payload FROM lightning_tournaments") for m in fixtures(json.loads(row[0])))
+        if count==1:used.discard(mid)
+    return used
+
+def lookup_options(snapshot,m,links,cache,now,deep=False):
+    a,b=links.get(m["a"]),links.get(m["b"])
+    if not a or not b or a==b:return "unlinked",[],[]
     when=scheduled_time(m["time"])
     margin=min(10,max(7,int(snapshot.get("margin",7))))
-    if now<when-timedelta(minutes=margin):return "too_early"
-    if not explicit and now>when+timedelta(hours=3):return "not_found"
-    a,b=links.get(m["a"]),links.get(m["b"])
-    if not a or not b or a==b:return "unlinked"
+    interval=min(120,max(10,int(snapshot.get("interval",20))))
+    if not deep and now<when-timedelta(minutes=margin):return "too_early",[],[]
     missing=[cid for cid in (a,b) if cid not in cache]
-    if explicit and len(missing)>1:
+    if deep and len(missing)>1:
         with ThreadPoolExecutor(max_workers=2) as pool:
             cache.update(zip(missing,pool.map(lambda cid:ea_history(cid,deep=True),missing)))
     else:
-        for cid in missing:cache[cid]=ea_history(cid,deep=explicit)
+        for cid in missing:cache[cid]=ea_history(cid,deep=deep)
     rows=(cache[a] or [])+(cache[b] or [])
+    with closing(db()) as c:
+        used=used_ea_ids(c,m)
+    compatible=dict(candidates(rows,a,b,when,margin,interval))
+    options={};conflicts=set()
+    for row in rows:
+        try:
+            clubs={str(cid):club for cid,club in row["clubs"].items()}
+            mid=str(row.get("matchId") or row.get("match_id") or row.get("id") or "").strip()
+            if not mid or set(clubs)!={a,b}:continue
+            raw=row.get("startTime") or row.get("kickoff")
+            dt=match_time(raw if raw is not None else row.get("timestamp"))
+            score=[int(clubs[x]["goals"]) for x in (a,b)]
+            if not all(0<=v<=99 for v in score):continue
+            if dt>now+timedelta(minutes=2):continue
+            reason="Compatible con el horario";eligible=True;ambiguous=False
+            if mid in used:reason="Ya utilizado o descartado";eligible=False
+            elif now<when-timedelta(minutes=margin):reason="Este cruce aún no ha comenzado";eligible=False
+            elif mid not in compatible:reason="Fuera del horario de este encuentro";eligible=False
+            else:
+                for other in fixtures(snapshot):
+                    if other is m or {other["a"],other["b"]}!={m["a"],m["b"]}:continue
+                    other_when=scheduled_time(other["time"])
+                    if raw is None and other_when<when and not other.get("ea_match_id"):
+                        ambiguous=True
+                        reason="Cruce repetido sin ID anterior; requiere selección manual"
+                    if any(x[0]==mid for x in candidates([row],a,b,other_when,margin,interval)):
+                        ambiguous=True
+                        reason="Coincide con otro cruce: verifica fecha y fase"
+                        if other_when<when and dt<when:
+                            reason="Puede corresponder al cruce anterior";eligible=False
+                if m.get("score") is not None and m["score"]!=score:
+                    reason="Marcador distinto al guardado; edítalo manualmente";eligible=False
+            item=dict(id=mid,score=score,time=dt.isoformat(timespec="minutes"),eligible=eligible,ambiguous=ambiguous,reason=reason)
+            if mid in options and (options[mid]["score"]!=score or options[mid]["time"]!=item["time"]):conflicts.add(mid)
+            options[mid]=item
+        except (KeyError,ValueError,TypeError,AttributeError,OverflowError,OSError):continue
+    for mid in conflicts:options[mid].update(eligible=False,reason="Datos EA contradictorios")
+    result=sorted(options.values(),key=lambda x:x["time"],reverse=True)
+    return ("choices" if result else "unavailable" if cache[a] is None or cache[b] is None else "not_found"),result,rows
+
+def sync_fixture(snapshot,m,links,cache,now,explicit=False,verify_existing=False,selected=None,locator=None):
+    if snapshot.get("draft") or not m.get("a") or not m.get("b") or m.get("bye"):return "changed"
+    existing=m["score"] is not None
+    if m.get("reset_review") and not explicit:return "changed"
+    if existing and not verify_existing:return "already" if m.get("source")=="EA" else "changed"
+    if existing and m.get("source")=="Manual" and not selected:return "changed"
+    if existing and m.get("source")=="EA" and m.get("ea_match_id") and not selected:return "already"
+    when=scheduled_time(m["time"])
+    if not explicit and now>when+timedelta(hours=3):return "not_found"
+    status,options,rows=lookup_options(snapshot,m,links,cache,now,deep=explicit)
+    if status!="choices":return status
+    valid=[x for x in options if x["eligible"]]
+    if selected:
+        chosen=next((x for x in valid if x["id"]==selected),None)
+        if not chosen:return "used" if any(x["id"]==selected and "utilizado" in x["reason"] for x in options) else "changed"
+    else:
+        if len(valid)!=1 or any(x["ambiguous"] for x in valid):
+            return "ambiguous" if valid else "used" if any("utilizado" in x["reason"] for x in options) else "not_found"
+        chosen=valid[0]
+    mid,score=chosen["id"],chosen["score"]
+    a,b=links[m["a"]],links[m["b"]]
+    margin=min(10,max(7,int(snapshot.get("margin",7))))
     interval=min(120,max(10,int(snapshot.get("interval",20))))
-    matches=candidates(rows,a,b,when,margin,interval)
-    extended=bool(existing and explicit and verify_existing and (not review and m.get("source")!="EA" or review and not matches))
-    if extended:
-        # The scheduled hour is not always the actual kickoff. For an admin's
-        # explicit verification of an already-entered result, widen the window
-        # but require the same two linked clubs AND the same saved score.
-        margin=60
-        nearby=candidates(rows,a,b,when,margin,interval)
-        exact=[(mid,score) for mid,score in nearby if score==m["score"]]
-        if m.get("ea_match_id") and not review:exact=[x for x in exact if x[0]==m["ea_match_id"]]
-        if not exact:
-            if nearby:return "different"
-            return "unavailable" if cache[a] is None or cache[b] is None else "not_found"
-        matches=exact
-    if not matches:return "unavailable" if cache[a] is None or cache[b] is None else "not_found"
-    if len(matches)!=1:return "ambiguous"
-    mid,score=matches[0]
-    for other in fixtures(snapshot):
-        if other is m or {other["a"],other["b"]}!={m["a"],m["b"]}:continue
-        other_score=other.get("score")
-        if extended and other_score is not None:
-            if other["a"]!=m["a"]:other_score=list(reversed(other_score))
-            if other_score!=score and other.get("ea_match_id")!=mid:continue
-        other_margin=margin if extended and other_score is not None else min(10,max(7,int(snapshot.get("margin",7))))
-        if any(match_id==mid for match_id,_ in candidates(rows,a,b,scheduled_time(other["time"]),other_margin,interval)):
-            return "ambiguous"
     stats=matched_stats(rows,mid,a,b,score,when,margin,interval)
     players=matched_players(rows,mid,a,b,score,when,margin,interval)
     with closing(db()) as c,c:
@@ -528,38 +571,32 @@ def sync_fixture(snapshot,m,links,cache,now,explicit=False,verify_existing=False
         if not row:return "changed"
         t=json.loads(row[0])
         if t.get("draft"):return "changed"
-        targets=[x for x in fixtures(t) if x["a"]==m["a"] and x["b"]==m["b"] and x["time"]==m["time"]]
-        if len(targets)!=1:return "changed"
-        target=targets[0]
+        # Use phase/round/index identity, never just names and scheduled time.
+        if locator is None:
+            targets=[(ci,r,i) for ci,rr in tournament_phases(snapshot) for r,day in enumerate(rr) for i,x in enumerate(day) if x is m]
+            if len(targets)!=1:return "changed"
+            locator=targets[0]
+        phase,r,i=locator
+        try:rounds=dict(tournament_phases(t))[phase];target=rounds[r][i]
+        except (KeyError,IndexError):return "changed"
         current_links={x["team"]:x["club_id"] for x in c.execute("SELECT * FROM tournament_links WHERE tournament=?",(snapshot["id"],))}
         if current_links.get(m["a"])!=a or current_links.get(m["b"])!=b:return "changed"
-        if result_version(target)!=result_version(m):
-            return "already" if target.get("source")=="EA" and target.get("ea_match_id")==mid else "changed"
-        if existing and not review and (target["score"]!=score or (target.get("ea_match_id") and target["ea_match_id"]!=mid)):
-            return "different"
-        cup=next((cup for cup in t.get("cups",[]) if any(target is x for day in cup["rounds"] for x in day)),None)
-        if (cup or "league" not in t) and score[0]==score[1] and (not existing or review and target["score"]!=score):return "tie"
-        if existing and review and target["score"]!=score:
-            phase,rounds,r,i=next((ci,rr,ri,mi) for ci,rr in tournament_phases(t) for ri,day in enumerate(rr) for mi,x in enumerate(day) if x is target)
-            try:correct_result(t,rounds,target,phase,r,i,*score,None,c)
-            except ValueError:return "protected"
+        if result_version(target)!=result_version(m):return "changed"
+        if mid in used_ea_ids(c,target):return "used"
+        if existing and target["score"]!=score:return "different"
+        if phase!=-1 and score[0]==score[1] and not existing:return "tie"
         if target.get("ea_match_id")!=mid and not c.execute("INSERT OR IGNORE INTO ea_used VALUES(?)",(mid,)).rowcount:return "used"
-        if target.get("ea_match_id")==mid:c.execute("INSERT OR IGNORE INTO ea_used VALUES(?)",(mid,))
-        if target.pop("reset_review",False):
-            target.pop("reset_previous_score",None);target.pop("ea_players",None)
+        c.execute("INSERT OR IGNORE INTO ea_used VALUES(?)",(mid,))
+        target.pop("reset_review",None);target.pop("reset_previous_score",None);target.pop("ea_players",None)
         target.update(score=score,source="EA",ea_match_id=mid,ea_stats=stats)
         if any(players):target["ea_players"]=players
         if not existing:
-            if cup:
+            if phase==-1:reconcile_qualification(c,t)
+            else:
                 target["winner"]=target["a"] if score[0]>score[1] else target["b"]
-                advance(cup["rounds"])
-            elif "league" not in t:
-                target["winner"]=target["a"] if score[0]>score[1] else target["b"]
-                advance(t["rounds"])
-            if "league" in t:qualify(t)
+                reconcile_rounds(c,t,phase,rounds)
         c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(t,ensure_ascii=False),t["id"]))
     return "synced"
-
 
 def sync_once(only=None,verify_existing=False):
     now=datetime.now(TZ); cache={}
@@ -568,12 +605,15 @@ def sync_once(only=None,verify_existing=False):
         if only and snapshot["id"]!=only[0]:continue
         with closing(db()) as c:
             links={r["team"]:r["club_id"] for r in c.execute("SELECT * FROM tournament_links WHERE tournament=?",(snapshot["id"],))}
-        for m in fixtures(snapshot):
-            if only and only!=(snapshot["id"],m["a"],m["b"],m["time"]):continue
-            if not only and (m.get("reset_review") or m["score"] is not None or not m["a"] or not m["b"]):continue
-            status=sync_fixture(snapshot,m,links,cache,now,explicit=bool(only),verify_existing=verify_existing and bool(only))
-            if only:return status
+        for ci,rr in tournament_phases(snapshot):
+            for r,day in enumerate(rr):
+                for i,m in enumerate(day):
+                    if only and only!=(snapshot["id"],m["a"],m["b"],m["time"]):continue
+                    if not only and (m.get("reset_review") or m["score"] is not None or not m["a"] or not m["b"]):continue
+                    status=sync_fixture(snapshot,m,links,cache,now,explicit=bool(only),verify_existing=verify_existing and bool(only),locator=(ci,r,i))
+                    if only:return status
     return "changed" if only else None
+
 async def periodic():
     import logging
     repaired=False
@@ -592,7 +632,7 @@ def match_context(c,req,tid,cup,r,i):
     t=json.loads(row[0])
     if t.get("draft"):raise HTTPException(404)
     try:
-        if min(r,i)<0 or cup < -1:raise IndexError()
+        if min(r,i)<0 or cup < -1 or (cup!=-1 and t.get("qualification_pending")):raise IndexError()
         rounds=t["league"] if cup==-1 else (t["cups"][cup]["rounds"] if "league" in t else t["rounds"] if cup==0 else [])
         m=rounds[r][i]
     except (IndexError,KeyError):raise HTTPException(404)
@@ -610,18 +650,18 @@ def report_table(c):
     c.execute("CREATE TABLE IF NOT EXISTS captain_reports (tid TEXT,cup INTEGER,r INTEGER,i INTEGER,side TEXT,ga INTEGER,gb INTEGER,PRIMARY KEY(tid,cup,r,i,side))")
 
 @router.get("/relampagos/partido/{tid}/{cup}/{r}/{i}")
-def match_center(req:Request,tid:str,cup:int,r:int,i:int,sync:str=""):
+def match_center(req:Request,tid:str,cup:int,r:int,i:int,sync:str="",choose:int=0):
     with closing(db()) as c:
         report_table(c)
         t,m,rounds,u,admin,side,links=match_context(c,req,tid,cup,r,i)
         reports=c.execute("SELECT side,ga,gb FROM captain_reports WHERE tid=? AND cup=? AND r=? AND i=?",(tid,cup,r,i)).fetchall()
     url=f"/relampagos/partido/{tid}/{cup}/{r}/{i}"
-    score=" – : – " if m["score"] is None else " : ".join(map(str,m["score"]))
+    score="VS" if m["score"] is None else " : ".join(map(str,m["score"]))
     phase="Jornada "+str(r+1) if cup==-1 else t["cups"][cup]["name"] if t.get("cups") else "Eliminatorias"
     s=report_styles()+'<p><a href="/">← Volver a la web</a>'
     if admin:s+=' · <a href="'+esc(admin_fixture_url(tid,cup,r,i))+'">Volver al panel de este partido</a>'
     elif u:s+=' · <a href="/perfil">Mis partidos</a>'
-    s+='</p><article style="border:1px solid #d6ad5c;padding:24px;text-align:center;background:radial-gradient(ellipse at top,#45371e,#111318 70%)"><small style="color:#e4bd70">⚡ '+esc(t["name"])+' · '+esc(phase)+'</small><p>'+esc(m["time"].replace("T"," · "))+' · Hora de Madrid</p><div class="lt-hero-teams"><h2>'+crest_placeholder(tid,m["a"])+esc(m["a"] or "Pendiente")+'</h2><strong class="lt-match-score" style="font-size:clamp(24px,6vw,48px)">'+esc(score)+'</strong><h2>'+crest_placeholder(tid,m["b"])+esc(m["b"] or "Pendiente")+'</h2></div><p>'+esc(("En revisión · se conserva el marcador anterior" if m.get("reset_review") else "Verificado por EA" if m.get("source")=="EA" else "Resultado manual confirmado") if m["score"] is not None else "Pendiente de resultado")+'</p></article>'
+    s+='</p><article style="border:1px solid #d6ad5c;padding:24px;text-align:center;background:radial-gradient(ellipse at top,#45371e,#111318 70%)"><small style="color:#e4bd70">⚡ '+esc(t["name"])+' · '+esc(phase)+'</small><p>'+esc(m["time"].replace("T"," · "))+' · Hora de Madrid</p><div class="lt-hero-teams"><h2>'+crest_placeholder(tid,m["a"])+esc(m["a"] or "Pendiente")+'</h2><strong class="lt-match-score" style="font-size:clamp(24px,6vw,48px)">'+esc(score)+'</strong><h2>'+crest_placeholder(tid,m["b"])+esc(m["b"] or "Pendiente")+'</h2></div><p>'+esc(("En revisión · pendiente de confirmación" if m.get("reset_review") else "Verificado por EA" if m.get("source")=="EA" else "Resultado manual confirmado") if m["score"] is not None else "Pendiente de resultado")+'</p></article>'
     if m.get("source")=="EA" and not m.get("reset_review"):
         s+='<article><h2>Estadísticas del partido · EA</h2><p>ID del partido: '+esc(m.get("ea_match_id") or "No disponible")+'</p>'
         stats=m.get("ea_stats") or {}
@@ -640,10 +680,10 @@ def match_center(req:Request,tid:str,cup:int,r:int,i:int,sync:str=""):
         if not stats and not any(players):s+='<p>EA ha confirmado el marcador, pero no ha facilitado estadísticas adicionales en el historial consultado.</p>'
         s+='</article>'
     s+='<article id="reportes"><h2>Reportar partido</h2>'
-    allowed=(admin or side) and m["a"] and m["b"] and not m.get("bye")
+    allowed=(admin or (side and not m.get("reset_review"))) and m["a"] and m["b"] and not m.get("bye")
     if allowed and (m["score"] is None or admin):
-        s+='<h3>1. Sincronizar resultado</h3><p>'+("Busca el partido oficial de los dos equipos en EA usando la fecha y hora de este cruce." if all(links.get(m[x]) for x in ("a","b")) else "Falta vincular uno o ambos equipos reales en EA. Solicita la vinculación al administrador.")+'</p><form method="post" action="'+esc(url)+'/buscar" data-sync>'+hidden(u)+'<button>Sincronizar con EA</button></form>'
-        if admin and m["score"] is not None and not m.get("reset_review"):s+=reset_form(t,m,r,i,cup)
+        s+='<h3>1. Sincronizar resultado</h3><p>'+("Busca el partido oficial de los dos equipos en EA usando la fecha y hora de este cruce." if all(links.get(m[x]) for x in ("a","b")) else "Falta vincular uno o ambos equipos reales en EA. Solicita la vinculación al administrador.")+'</p><form method="post" action="'+esc(url)+'/buscar" data-sync>'+hidden(u)+'<input type="hidden" name="mode" value="list"><button>Buscar partidos EA</button></form>'
+        if admin and m["score"] is not None:s+=reset_form(t,m,r,i,cup)
         if sync in SYNC_MESSAGES:
             s+='<p role="status" class="lt-sync-notice'+(' ok' if sync in ('synced','already') else '')+'">'+esc(SYNC_MESSAGES[sync])+'</p>'
         s+='<hr style="border:0;border-top:1px solid #ffffff20;margin:24px 0"><h3>2. Reporte manual</h3>'
@@ -661,6 +701,8 @@ def match_center(req:Request,tid:str,cup:int,r:int,i:int,sync:str=""):
     if reports and (admin or side) and m["score"] is None:
         s+='<p>'+esc("En revisión: marcadores distintos" if len(reports)==2 and tuple(reports[0])[1:]!=tuple(reports[1])[1:] else "Reporte recibido. Pendiente de confirmación.")+'</p>'
         for x in reports:s+='<p>'+esc("Local" if x[0]=="a" else "Visitante")+' · '+str(x[1])+' : '+str(x[2])+'</p>'
+    if choose and allowed and (m["score"] is None or admin):
+        s+='<script>document.addEventListener("DOMContentLoaded",()=>{const f=document.querySelector("form[data-sync]");if(f)f.requestSubmit()})</script>'
     return page(s+'</article>')
 
 @router.post("/relampagos/partido/{tid}/{cup}/{r}/{i}/reportar")
@@ -677,17 +719,22 @@ async def report_match(req:Request,tid:str,cup:int,r:int,i:int):
         c.execute("BEGIN IMMEDIATE")
         t,m,rounds,u,admin,side,links=match_context(c,req,tid,cup,r,i)
         if not (admin or side):raise HTTPException(403)
-        if m["score"] is not None or not m["a"] or not m["b"]:raise HTTPException(409)
-        if datetime.now(TZ)<datetime.fromisoformat(m["time"]).replace(tzinfo=TZ):raise HTTPException(409,"Partido aún no iniciado")
+        if (not admin and (m["score"] is not None or m.get("reset_review"))) or not m["a"] or not m["b"] or m.get("bye"):raise HTTPException(409)
+        if not admin and datetime.now(TZ)<scheduled_time(m["time"]):raise HTTPException(409,"Partido aún no iniciado")
+        if admin:
+            if cup!=-1 and ga==gb and f.get("tie") not in ("a","b"):raise HTTPException(400,"Indica el ganador del desempate")
+            correct_result(t,rounds,m,cup,r,i,ga,gb,f.get("tie"),c)
+            c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(t,ensure_ascii=False),tid))
+            return RedirectResponse(f"/relampagos/partido/{tid}/{cup}/{r}/{i}",303)
         if side:c.execute("INSERT OR REPLACE INTO captain_reports VALUES(?,?,?,?,?,?,?)",(tid,cup,r,i,side,ga,gb))
         rows=c.execute("SELECT ga,gb FROM captain_reports WHERE tid=? AND cup=? AND r=? AND i=?",(tid,cup,r,i)).fetchall()
         if (admin or (len(rows)==2 and tuple(rows[0])==tuple(rows[1]))) and (cup==-1 or ga!=gb):
             m.pop("reset_review",None);m.pop("reset_previous_score",None)
             m.update(score=[ga,gb],source="Manual" if admin else "Capitanes")
-            if cup==-1:qualify(t)
+            if cup==-1:reconcile_qualification(c,t)
             else:
                 m["winner"]=m["a"] if ga>gb else m["b"]
-                advance(rounds)
+                reconcile_rounds(c,t,cup,rounds)
             c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(t,ensure_ascii=False),tid))
     return RedirectResponse(f"/relampagos/partido/{tid}/{cup}/{r}/{i}",303)
 
@@ -696,20 +743,37 @@ async def search_match(req:Request,tid:str,cup:int,r:int,i:int):
     with closing(db()) as c:
         t,m,rounds,u,admin,side,links=match_context(c,req,tid,cup,r,i)
         if not (admin or side):raise HTTPException(403)
-    await form(req,u)
+    f=await form(req,u)
+    url=f"/relampagos/partido/{tid}/{cup}/{r}/{i}"
     json_requested="application/json" in req.headers.get("accept","")
-    if not admin and m["score"] is not None:
-        if json_requested:return JSONResponse({"status":"changed","message":"Este resultado ya está confirmado. Contacta con el administrador."})
-        return RedirectResponse(f"/relampagos/partido/{tid}/{cup}/{r}/{i}",303)
-    status=await asyncio.to_thread(sync_once,(tid,m["a"],m["b"],m["time"]),admin)
-    if json_requested:return JSONResponse({"status":status,"message":SYNC_MESSAGES.get(status,SYNC_MESSAGES["changed"])},headers={"Cache-Control":"no-store"})
-    return RedirectResponse(f"/relampagos/partido/{tid}/{cup}/{r}/{i}?sync={status}#reportes",303)
-
+    if not admin and (m["score"] is not None or m.get("reset_review")):
+        status="changed";options=[]
+    elif f.get("match_id"):
+        if f.get("version")!=result_version(m):status="changed"
+        else:
+            status=await asyncio.to_thread(sync_fixture,t,m,links,{},datetime.now(TZ),True,admin,f["match_id"],(cup,r,i))
+        options=[]
+    else:
+        status,options,_=await asyncio.to_thread(lookup_options,t,m,links,{},datetime.now(TZ),True)
+    message=SYNC_MESSAGES.get(status,SYNC_MESSAGES["changed"])
+    if json_requested:
+        return JSONResponse({"status":status,"message":message,"options":options,"version":result_version(m)},headers={"Cache-Control":"no-store"})
+    if not f.get("match_id") and (admin or not m.get("reset_review")) and (admin or m.get("score") is None):
+        out=report_styles()+'<p><a href="'+esc(url)+'#reportes">← Volver al partido</a></p><article><h1>Seleccionar partido EA</h1><h2>'+esc(m["a"])+' — '+esc(m["b"])+'</h2><p>Horario previsto: '+esc(m["time"])+' · Madrid</p><p role="status">'+esc(message)+'</p>'
+        if options:
+            out+='<form method="post" action="'+esc(url)+'/buscar">'+hidden(u)+'<input type="hidden" name="version" value="'+result_version(m)+'"><input type="hidden" name="panel" value="'+esc(f.get("panel",""))+'"><label style="width:100%">Encuentros encontrados<select name="match_id" required style="width:100%;margin-top:8px"><option value="">Selecciona un partido</option>'
+            for item in options:
+                out+='<option value="'+esc(item["id"])+'"'+(' disabled' if not item["eligible"] else '')+'>'+esc(item["time"].replace("T"," ")[:16])+' · '+esc(" : ".join(map(str,item["score"])))+' · ID '+esc(item["id"])+' · '+esc(item["reason"])+'</option>'
+            out+='</select></label><button>Confirmar encuentro</button></form>'
+        out+='<p><a href="'+esc(url)+'#reportes">Introducir resultado manual</a></p></article>'
+        return page(out)
+    if f.get("panel") and admin:return RedirectResponse(admin_fixture_url(tid,cup,r,i,status),303)
+    return RedirectResponse(url+'?sync='+status+'#reportes',303)
 
 def reset_form(t,m,r,i,cup,admin_panel=False):
-    if m.get("score") is None or m.get("reset_review") or m.get("bye"):return ""
+    if m.get("score") is None or m.get("bye"):return ""
     url=f"/relampagos/partido/{t['id']}/{cup}/{r}/{i}/reiniciar"
-    return ('<form method="post" action="'+esc(url)+'" onsubmit="return confirm(\'¿Reiniciar este resultado? Si hay cruces dependientes se abrirá en revisión sin borrar el marcador.\')">'
+    return ('<form method="post" action="'+esc(url)+'" onsubmit="return confirm(\'¿Reiniciar este resultado? Se vaciará el marcador y se recalcularán los cruces afectados.\')">'
             +hidden("admin")+'<input type="hidden" name="version" value="'+result_version(m)+'">'
             +('<input type="hidden" name="panel" value="1">' if admin_panel else '')+'<button style="background:#372328;color:#ffb5bb;border:1px solid #ae626c">Reiniciar resultado</button></form>')
 
@@ -724,21 +788,14 @@ async def reset_match(req:Request,tid:str,cup:int,r:int,i:int):
         c.execute("BEGIN IMMEDIATE")
         t,m,rounds,u,admin,side,links=match_context(c,req,tid,cup,r,i)
         if not admin:raise HTTPException(403)
-        if not m.get("a") or not m.get("b") or m.get("bye") or m.get("score") is None or m.get("reset_review") or f.get("version")!=result_version(m):
+        if not m.get("a") or not m.get("b") or m.get("bye") or m.get("score") is None or f.get("version")!=result_version(m):
             raise HTTPException(409,"El partido ha cambiado. Actualiza la página.")
         if "score" in f and f["score"]!=json.dumps(m["score"],separators=(",",":")):raise HTTPException(409,"El resultado ha cambiado.")
-        # Preserve published qualification and downstream fixtures. Terminal
-        # games or group games without a published bracket can be cleared.
-        protected=(cup==-1 and bool(t.get("cups"))) or (cup!=-1 and r+1<len(rounds))
-        m["reset_review"]=True
-        if not protected:
-            m["reset_previous_score"]=m["score"]
-            m.update(score=None,winner=None)
-            for key in ("source","ea_stats","ea_players"):m.pop(key,None)
-        report_table(c)
-        c.execute("DELETE FROM captain_reports WHERE tid=? AND cup=? AND r=? AND i=?",(tid,cup,r,i))
+        clear_result(c,t,cup,r,i,m,"Reinicio administrativo")
+        if cup==-1:reconcile_qualification(c,t)
+        else:reconcile_rounds(c,t,cup,rounds)
         c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(t,ensure_ascii=False),tid))
-    status="review" if protected else "reset"
+    status="reset"
     if "application/json" in req.headers.get("accept",""):
         return JSONResponse({"status":status,"message":SYNC_MESSAGES[status]},headers={"Cache-Control":"no-store"})
     return RedirectResponse(admin_fixture_url(tid,cup,r,i,status) if f.get("panel") else f"/relampagos/partido/{tid}/{cup}/{r}/{i}?sync={status}#reportes",303)

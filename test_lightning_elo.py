@@ -27,11 +27,11 @@ class EloTests(unittest.TestCase):
                 self.assertEqual(ratings[a[0]],1000+count)
                 self.assertEqual(len(ids),count)
 
-    def test_missing_and_duplicate_are_rejected(self):
+    def test_missing_and_duplicate_remain_pending(self):
         with patch.object(captains,"search",side_effect=lambda team:[("123",team)]),patch.object(captains,"club_skill_rating",return_value=1500):
-            with self.assertRaisesRegex(ValueError,"duplicado"):lightning.rank_teams(["Uno","Dos"],{})
+            self.assertEqual(lightning.rank_teams(["Uno","Dos"],{}),(["Uno","Dos"],{},{}))
         with patch.object(captains,"search",return_value=[("123","Uno")]),patch.object(captains,"club_skill_rating",return_value=None):
-            with self.assertRaisesRegex(ValueError,"Uno"):lightning.rank_teams(["Uno"],{})
+            self.assertEqual(lightning.rank_teams(["Uno"],{}),(["Uno"],{"Uno":"123"},{}))
 
     def test_explicit_id_and_tie_break(self):
         teams,aliases=lightning.parse_seed_input("1- Club A | EA ID: 123456789\n2- Club B")
