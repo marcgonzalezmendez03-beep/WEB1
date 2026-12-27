@@ -6,7 +6,7 @@ const teams=['Los Intocables','Palmas United','SD Feiraco','Genesis FCL','CT Kro
 const rounds=[[m(teams[0],teams[1],[5,1],teams[0],'Manual'),m(teams[2],teams[3],[0,2],teams[3],'EA')],[m(teams[0],teams[3],[4,1],teams[0],'EA','2026-12-19T23:20')]];
 const base={id:'fixture-test',name:'Relámpago de prueba',date:'2026-12-19',start:'22:00',close:'19:00',teams,rounds};
 (async()=>{
-const browser=await chromium.launch({headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+const browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{}),args:['--no-sandbox','--disable-dev-shm-usage']});
 const page=await browser.newPage({viewport:{width:1440,height:1000}});
 let dataset=base, posted=[], isAdmin=true;
 await page.route('**/*',async r=>{
@@ -15,8 +15,8 @@ await page.route('**/*',async r=>{
  if(u.pathname==='/api/relampagos')return r.fulfill({json:{tournaments:[dataset]}});
  if(u.pathname.endsWith('/escudos'))return r.fulfill({json:{teams:{'Los Intocables':{club_id:'5360',urls:[]}}}});
  if(u.pathname.endsWith('/report-access'))return r.fulfill({json:{authenticated:true,admin:isAdmin,csrf:'test-csrf',allowed:['0/0/0','0/0/1','0/1/0','-1/0/0','-1/0/1','-1/0/2','-1/0/3'],versions:isAdmin?{'0/0/0':'v','0/0/1':'v','0/1/0':'v','-1/0/0':'v','-1/0/1':'v','-1/0/2':'v','-1/0/3':'v'}:{}}});
- if(u.pathname.endsWith('/reiniciar')){posted.push({url:u.pathname,body:r.request().postData()});dataset.league[0][0].reset_review=true;return r.fulfill({json:{status:'review',message:'Resultado abierto en revisión'}})}
- if(u.pathname.endsWith('/buscar')){posted.push({url:u.pathname,body:r.request().postData()});return r.fulfill({json:{status:'synced',message:'Partido sincronizado con EA'}})}
+ if(u.pathname.endsWith('/reiniciar')){posted.push({url:u.pathname,body:r.request().postData()});dataset.league[0][0].reset_review=true;dataset.league[0][0].score=null;return r.fulfill({json:{status:'reset',message:'Resultado reiniciado'}})}
+ if(u.pathname.endsWith('/buscar')){posted.push({url:u.pathname,body:r.request().postData()});const fields=new URLSearchParams(r.request().postData());return r.fulfill({json:fields.has('match_id')?{status:'synced',message:'Partido sincronizado con EA'}:{status:'choices',message:'Selecciona un encuentro',version:'v',options:[{id:'old',score:[1,0],time:'2026-12-19T22:20:00',eligible:false,reason:'Ya utilizado'},{id:'correct',score:[4,1],time:'2026-12-19T23:20:00',eligible:true,reason:'Compatible'}]}})}
  if(u.pathname.startsWith('/api/'))return r.fulfill({json:u.pathname==='/api/auth/me'?{logged_in:true,username:'Test',is_admin:true}:{}});
  return r.continue();
 });
@@ -36,8 +36,12 @@ assert.deepEqual(desktop.links,['/relampagos/partido/fixture-test/0/0/0','/relam
 assert(Math.abs((desktop.slots[0][1]+desktop.slots[1][1])/2-desktop.slots[2][1])<=1);
 assert(Math.abs(desktop.slots[2][1]-desktop.slots[3][1])<=1);
 await bracket.getByRole('button',{name:'Sincronizar Los Intocables contra Genesis FCL'}).click();
+await bracket.getByRole('combobox').waitFor();
+assert.equal(await bracket.locator('option[value=old]').isDisabled(),true);
+await bracket.getByRole('combobox').selectOption('correct');
+await bracket.getByRole('button',{name:'Confirmar encuentro'}).click();
 await bracket.getByRole('status').filter({hasText:'Partido sincronizado con EA'}).waitFor();
-assert.deepEqual(posted,[{url:'/relampagos/partido/fixture-test/0/1/0/buscar',body:'csrf=test-csrf'}]);
+assert.deepEqual(posted,[{url:'/relampagos/partido/fixture-test/0/1/0/buscar',body:'csrf=test-csrf&mode=list'},{url:'/relampagos/partido/fixture-test/0/1/0/buscar',body:'csrf=test-csrf&mode=list&match_id=correct&version=v'}]);
 console.log('desktop',desktop,'sync',posted.length);
 await page.setViewportSize({width:390,height:844});
 await bracket.screenshot({path:'/tmp/ko-mobile.png'});
@@ -72,7 +76,7 @@ assert.equal(await schedule.locator('.lt-schedule-grid').evaluate(el=>getCompute
 await schedule.screenshot({path:'/tmp/ko-groups-desktop.png'});
 page.once('dialog',d=>d.accept());
 await schedule.getByRole('button',{name:'Reiniciar resultado Los Intocables contra Palmas United'}).click();
-await schedule.getByText('En revisión',{exact:true}).waitFor();
+await schedule.getByText('Pendiente de revisión',{exact:true}).waitFor();
 assert.equal(await schedule.locator('.lt-reset-button').count(),3);
 assert.equal(posted.at(-1).body,'csrf=test-csrf&version=v&score=%5B1%2C0%5D');
 await page.setViewportSize({width:390,height:844});

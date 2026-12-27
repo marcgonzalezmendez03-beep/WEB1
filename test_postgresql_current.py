@@ -60,7 +60,7 @@ class PostgreSQLCurrent(unittest.TestCase):
                     self.assertEqual(c.execute("SELECT image FROM roster_portraits WHERE id=?",("test-portrait",)).fetchone()[0],b"\x00\x01\xff")
                 fields=dict(report.fields,match=1)
                 with patch.object(captains,"ea",return_value=[report.raw("3","4",score=(7,0))]):
-                    resp=report.admin.post("/admin/relampagos/search-match",data=fields,follow_redirects=True)
+                    resp=report.choose_ea(report.admin,report.url[:-1]+"1",admin_panel.signature("captain-form:admin"),"ea-1")
                 self.assertIn("Partido sincronizado con EA",resp.text)
                 current=lightning.get_all()[0]
                 self.assertEqual(current["league"][0][1]["score"],[7,0])
@@ -85,6 +85,20 @@ class PostgreSQLCurrent(unittest.TestCase):
                 self.assertEqual(restored["restored_from"],current["id"])
                 with closing(captains.db()) as c:
                     self.assertEqual(c.execute("SELECT COUNT(*) FROM tournament_links").fetchone()[0],8)
+                # Editorial data uses the same restricted PostgreSQL role and schema.
+                from editorial_news import news_db, public_news, normalize_image
+                photo = io.BytesIO()
+                Image.new("RGB", (20, 20), "blue").save(photo, "PNG")
+                jpeg = normalize_image(photo.getvalue())
+                with news_db() as c:
+                    c.execute("INSERT INTO editorial_news (id,title,summary,image,ocr,created_at,updated_at,published_at) VALUES (?,?,?,?,?,?,?,NULL)",
+                              ("a"*32, "Borrador", "Resumen", jpeg, "OCR", "2026-12-27", "2026-12-27"))
+                self.assertEqual(public_news()["news"], [])
+                with news_db() as c:
+                    self.assertEqual(bytes(c.execute("SELECT image FROM editorial_news WHERE id=?", ("a"*32,)).fetchone()[0]), jpeg)
+                    c.execute("UPDATE editorial_news SET published_at=? WHERE id=?", ("2026-12-27T12:00:00+00:00", "a"*32))
+                self.assertEqual(public_news()["news"][0]["title"], "Borrador")
+                self.assertEqual(lightning.get_all(), [restored])
                 # Confirm that modern manual-edit paths using sqlite_master execute on PG.
                 with closing(captains.db()) as c:
                     self.assertIsNotNone(c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='captain_reports'").fetchone())

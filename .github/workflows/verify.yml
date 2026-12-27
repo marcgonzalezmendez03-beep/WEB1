@@ -20,9 +20,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m compileall -q main.py admin_panel.py fc27_importer.py sync.py
+      - run: python -m compileall -q main.py admin_panel.py fc27_importer.py sync.py editorial_news.py
       - run: pip install -r requirements.txt
       - run: python -c "import main; print('FastAPI import OK')"
+      - run: python -m unittest test_editorial_news -v
       - name: Verify recovered match history
         run: |
           MATCHES_DB_PATH=/tmp/history-test.sqlite3 python - <<'PY'

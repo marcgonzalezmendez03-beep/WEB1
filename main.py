@@ -51,6 +51,8 @@ app = FastAPI(title="Los Intocables FC 27", lifespan=lifespan)
 from twitch_import import router as twitch_router
 app.include_router(twitch_router)
 app.include_router(admin_router)
+from editorial_news import router as editorial_router
+app.include_router(editorial_router)
 app.include_router(lightning_router)
 app.include_router(captain_router)
 ROOT = Path(__file__).resolve().parent

@@ -65,6 +65,7 @@ class AdminResultEditTests(unittest.TestCase):
         after=self.read()
         expected=copy.deepcopy(before)
         expected["league"][0][0].update(score=[0,3],source="Manual")
+        expected["league"][0][0].pop("ea_match_id")
         self.assertEqual(after,expected)
         self.assertEqual(self.read("other"),self.other)
         self.assertEqual(standings(after)[0]["team"],"B")
@@ -95,10 +96,15 @@ class AdminResultEditTests(unittest.TestCase):
         self.assertEqual(self.submit(t,a=2,b=0).status_code,303)
         self.assertEqual(self.read()["cups"],t["cups"])
 
-    def test_group_edit_that_changes_qualifiers_is_rejected(self):
+    def test_group_edit_that_changes_qualifiers_recalculates(self):
         t=self.completed_groups()
-        self.assertEqual(self.submit(t,a=0,b=99).status_code,400)
-        self.assertEqual(self.read(),t)
+        self.assertEqual(self.submit(t,a=0,b=99).status_code,303)
+        after=self.read()
+        self.assertEqual(after["league"][0][0]["score"],[0,99])
+        self.assertNotEqual(after["cups"],t["cups"])
+        # Fresh qualification must agree with the corrected brackets.
+        expected=copy.deepcopy(after);expected["cups"]=[];qualify(expected)
+        self.assertEqual(after["cups"],expected["cups"])
 
     def semi(self):
         t=self.completed_groups()
@@ -117,23 +123,26 @@ class AdminResultEditTests(unittest.TestCase):
         rounds[1][0]["a"]=rounds[0][0]["winner"]
         self.assertEqual(updated,t)
 
-    def test_semi_winner_change_with_final_report_is_rejected(self):
+    def test_semi_winner_change_invalidates_final_report(self):
         t=self.semi()
         with database() as c:
             c.execute("CREATE TABLE captain_reports(tid TEXT,cup INTEGER,r INTEGER,i INTEGER)")
             c.execute("INSERT INTO captain_reports VALUES('current',0,1,0)")
-        self.assertEqual(self.submit(t,cup=0,a=0,b=1).status_code,400)
-        self.assertEqual(self.read(),t)
+        self.assertEqual(self.submit(t,cup=0,a=0,b=1).status_code,303)
+        self.assertEqual(self.read()["cups"][0]["rounds"][1][0]["a"],t["cups"][0]["rounds"][0][0]["b"])
+        with database() as c:self.assertIsNone(c.execute("SELECT 1 FROM captain_reports").fetchone())
 
-    def test_semi_winner_change_after_final_is_rejected_but_score_only_allowed(self):
+    def test_semi_winner_change_after_final_clears_only_changed_match(self):
         t=self.semi()
         final=t["cups"][0]["rounds"][1][0]
         final.update(score=[1,0],winner=final["a"],b=t["cups"][0]["rounds"][0][1]["a"])
         self.save(t)
-        self.assertEqual(self.submit(t,cup=0,a=0,b=1).status_code,400)
-        self.assertEqual(self.read(),t)
-        self.assertEqual(self.submit(t,cup=0,a=3,b=0).status_code,303)
-        self.assertEqual(self.read()["cups"][0]["rounds"][1][0],final)
+        self.assertEqual(self.submit(t,cup=0,a=0,b=1).status_code,303)
+        updated=self.read()
+        self.assertIsNone(updated["cups"][0]["rounds"][1][0]["score"])
+        self.assertIsNone(updated["cups"][0]["rounds"][1][0]["winner"])
+        self.assertEqual(updated["cups"][0]["rounds"][0][1],t["cups"][0]["rounds"][0][1])
+        self.assertEqual(self.read("other"),self.other)
 
     def test_record_pending_unchanged(self):
         before=self.read()

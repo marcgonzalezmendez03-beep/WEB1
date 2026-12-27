@@ -2,6 +2,8 @@ name: Check Northflank persistence
 on:
   push:
     branches: [northflank]
+  pull_request:
+    branches: [northflank]
   workflow_dispatch:
 jobs:
   database:
@@ -28,7 +30,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -r requirements.txt
-      - run: python -m unittest test_lightning test_lightning_groups test_lightning_edit test_lightning_sync test_lightning_reporting test_lightning_recovery test_postgresql_current -v
+      - run: python -m unittest test_lightning test_lightning_groups test_lightning_edit test_lightning_sync test_lightning_reporting test_lightning_recovery test_editorial_news test_postgresql_current -v
 
   frontend-bracket:
     runs-on: ubuntu-latest

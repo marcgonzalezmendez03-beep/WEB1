@@ -19,6 +19,8 @@ const previewFor=(plan:GroupPlan):Match[][]=>{
 const destination=(t:Tournament,gi:number,rank:number)=>planFor(t).findIndex(p=>p.pairs.some(pair=>pair.some(slot=>slot?.[0]===gi&&slot?.[1]===rank)));
 type ClubLogo={club_id:string;urls:string[]};
 type Logos=Record<string,ClubLogo>;
+type EAOption={id:string;score:number[];time:string;eligible:boolean;ambiguous:boolean;reason:string};
+type SearchResult={status:string;message:string;options?:EAOption[];version?:string};
 type ReportAccess={authenticated:boolean;admin:boolean;allowed:string[];csrf:string|null;versions?:Record<string,string>};
 const backend=location.hostname.endsWith('pages.dev')?'https://p01--los-intocables-fc--rms4yk6fyczc.code.run':'';
 const matchUrl=(tid:string,cup:number,r:number,i:number)=>`${backend}/relampagos/partido/${encodeURIComponent(tid)}/${cup}/${r}/${i}`;
@@ -35,30 +37,40 @@ function TeamName({team,logos,compact=false}:{team:string|null;logos:Logos;compa
 }
 type KnockoutCard={label:string;final?:boolean;placeholder?:boolean};
 function FixtureCard({t,m,cup,r,i,logos,access,onSync,knockout,schedule=false}:{t:Tournament;m:Match;cup:number;r:number;i:number;logos:Logos;access:ReportAccess|null;onSync:()=>void;knockout?:KnockoutCard;schedule?:boolean}){
- const [busy,setBusy]=useState(false),[notice,setNotice]=useState<{status:string;message:string}|null>(null);
+ const [busy,setBusy]=useState(false),[notice,setNotice]=useState<SearchResult|null>(null);
+ const [chosen,setChosen]=useState('');
  const key=`${cup}/${r}/${i}`,url=matchUrl(t.id,cup,r,i);
  const allowed=Boolean(access?.allowed.includes(key)&&access.csrf);
  const showSync=Boolean(!knockout?.placeholder&&m.a&&m.b&&!m.bye&&(!access?.authenticated||allowed));
- async function sync(){
+ async function sync(matchId?:string){
   if(busy)return;
   if(!allowed||!access?.csrf){location.href=url;return;}
-  setBusy(true);setNotice(null);
-  try {const response=await fetch(url+'/buscar',{method:'POST',credentials:'same-origin',headers:{Accept:'application/json'},body:new URLSearchParams({csrf:access.csrf})});if(!response.ok){if(response.status===401||response.status===403){setNotice({status:'error',message:'No tienes permiso para sincronizar este partido. Inicia sesión con el equipo vinculado o como administrador.'});return;}throw Error('EA unavailable');}const data=await response.json();if(typeof data.message!=='string')throw Error('Bad response');setNotice(data);if(data.status==='synced'||data.status==='already')onSync();}
-  catch{setNotice({status:'error',message:'El sincronizado no está disponible. Inténtalo de nuevo o haz el reporte manual.'});}
+  const version=notice?.version;
+  setBusy(true);
+  if(!matchId){setNotice(null);setChosen('');}
+  try {
+   const body=new URLSearchParams({csrf:access.csrf,mode:'list'});
+   if(matchId&&version){body.set('match_id',matchId);body.set('version',version);}
+   const response=await fetch(url+'/buscar',{method:'POST',credentials:'same-origin',headers:{Accept:'application/json'},body});
+   if(!response.ok){if(response.status===401||response.status===403){setNotice({status:'error',message:'No tienes permiso para sincronizar este partido.'});return;}throw Error('EA unavailable');}
+   const data:SearchResult=await response.json();if(typeof data.message!=='string')throw Error('Bad response');
+   setNotice(data);setChosen('');if(data.status==='synced'||data.status==='already')onSync();
+  }
+  catch{setNotice({status:'error',message:'EA no disponible. Inténtalo de nuevo o haz el reporte manual.'});}
   finally{setBusy(false);}
  }
  async function reset(){
   if(busy||!access?.admin||!access.csrf||!access.versions?.[key])return;
-  if(!window.confirm('¿Reiniciar este resultado? Si hay cruces dependientes se abrirá en revisión sin borrar el marcador.'))return;
+  if(!window.confirm('¿Reiniciar este resultado? Se vaciará el marcador y se recalcularán los cruces afectados.'))return;
   setBusy(true);setNotice(null);
   try{const response=await fetch(url+'/reiniciar',{method:'POST',credentials:'same-origin',headers:{Accept:'application/json'},body:new URLSearchParams({csrf:access.csrf,version:access.versions[key],score:JSON.stringify(m.score)})});if(!response.ok){setNotice({status:'error',message:response.status===409?'El resultado ha cambiado. Actualiza la página e inténtalo otra vez.':'No se ha podido reiniciar el resultado.'});return;}const data=await response.json();setNotice(data);onSync();}
   catch{setNotice({status:'error',message:'No se ha podido reiniciar. Comprueba la conexión.'});}finally{setBusy(false);}
  }
- const resetButton=Boolean(access?.admin&&access.versions?.[key]&&m.score&&!m.reset_review&&!knockout?.placeholder&&!m.bye)&&<button type="button" className="lt-reset-button" disabled={busy} onClick={reset} aria-label={`Reiniciar resultado ${m.a} contra ${m.b}`}>Reiniciar</button>;
- const source=m.reset_review?'En revisión':m.source==='EA'?'✓ EA verificado':m.score?'Manual':'Por disputar';
- const syncButton=showSync&&<button type="button" className="lt-sync-button" onClick={sync} disabled={busy} aria-busy={busy} aria-label={`Sincronizar ${m.a} contra ${m.b}`}>{busy?'Buscando…':'Sincronizar'}</button>;
+ const resetButton=Boolean(access?.admin&&access.versions?.[key]&&m.score&&!knockout?.placeholder&&!m.bye)&&<button type="button" className="lt-reset-button" disabled={busy} onClick={reset} aria-label={`Reiniciar resultado ${m.a} contra ${m.b}`}>Reiniciar</button>;
+ const source=m.reset_review?'Pendiente de revisión':m.source==='EA'?'✓ EA verificado':m.score?'Manual':'Por disputar';
+ const syncButton=showSync&&<button type="button" className="lt-sync-button" onClick={()=>sync()} disabled={busy} aria-busy={busy} aria-label={`Sincronizar ${m.a} contra ${m.b}`}>{busy?'Buscando…':'Sincronizar'}</button>;
  const actions=(syncButton||resetButton)&&<div className="lt-fixture-actions">{syncButton}{resetButton}</div>;
- const feedback=notice&&<div role="status" className={'lt-sync-feedback '+(['synced','already','reset','review'].includes(notice.status)?'ok':'')}><span>{notice.message}</span>{notice.status!=='synced'&&notice.status!=='already'&&<a href={url+'?sync='+encodeURIComponent(notice.status)+'#reportes'}>Reporte manual / ver partido</a>}</div>;
+ const feedback=notice&&<div role="status" className={'lt-sync-feedback '+(['synced','already','reset'].includes(notice.status)?'ok':'')}><span>{notice.message}</span>{notice.status==='choices'&&!!notice.options?.length&&<div className="lt-ea-picker" style={{display:'grid',gap:8,width:'100%'}}><label htmlFor={'ea-'+t.id+'-'+key}>Partidos EA encontrados</label><select id={'ea-'+t.id+'-'+key} value={chosen} onChange={e=>setChosen(e.target.value)} disabled={busy} style={{width:'100%',minWidth:0,maxWidth:'100%',padding:8,background:'#131b28',color:'#fff',border:'1px solid #d5b36c66',borderRadius:8}}><option value="">Selecciona un encuentro</option>{notice.options.map(o=><option key={o.id} value={o.id} disabled={!o.eligible}>{o.time.slice(0,16).replace('T',' ')} · {o.score.join(' : ')} · ID {o.id} · {o.reason}</option>)}</select>{chosen&&<small>{notice.options.find(o=>o.id===chosen)?.reason}</small>}<button type="button" className="lt-sync-button" disabled={!chosen||busy} onClick={()=>sync(chosen)}>Confirmar encuentro</button></div>}{notice.status!=='synced'&&notice.status!=='already'&&<a href={url+'#reportes'}>Reporte manual / ver partido</a>}</div>;
  if(knockout){
   const final=!!knockout.final;
   const team=(name:string|null,index:number)=>{

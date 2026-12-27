@@ -58,6 +58,14 @@ class ReportControls(unittest.TestCase):
     def confirm(self,tid):
         return self.admin.post("/admin/relampagos/confirm",data={"id":tid,"csrf":admin_panel.signature("confirm-draft:"+tid)},follow_redirects=False)
 
+    def choose_ea(self,client,url,csrf,mid=None,follow=True):
+        response=client.post(url+"/buscar",data={"csrf":csrf,"mode":"list"},headers={"Accept":"application/json"})
+        data=response.json()
+        if mid is None:return data
+        self.assertEqual(data["status"],"choices",data)
+        self.assertIn(mid,[o["id"] for o in data["options"] if o["eligible"]],data)
+        return client.post(url+"/buscar",data={"csrf":csrf,"match_id":mid,"version":data["version"]},follow_redirects=follow)
+
     def test_existing_dec22_gold_uses_two_cross_group_semifinals_without_changing_league(self):
         names=[f"Equipo {i}" for i in range(12)]
         start=datetime(2026,12,22,22,20)
@@ -365,12 +373,12 @@ class ReportControls(unittest.TestCase):
         after["league"][0][1]=before["league"][0][1]
         self.assertEqual(after,before)
         with patch.object(captains,"ea",return_value=[self.raw("3","4",score=(2,1))]):
-            response=self.admin.post(url+"/buscar",data={"csrf":access["csrf"]},headers={"Accept":"application/json"})
-        self.assertEqual(response.json()["status"],"synced")
+            response=self.choose_ea(self.admin,url,access["csrf"],"ea-1",False)
+        self.assertIn("sync=synced",response.headers["location"])
         self.assertEqual(self.read()["league"][0][1]["score"],[2,1])
         self.assertNotIn("reset_review",self.read()["league"][0][1])
 
-    def test_reset_protects_published_cups(self):
+    def test_reset_suspends_published_cups_until_groups_complete(self):
         t=self.read()
         for day in t["league"]:
             for m in day:m.update(score=[1,0],source="Manual")
@@ -378,17 +386,20 @@ class ReportControls(unittest.TestCase):
         with closing(lightning.database()) as c,c:
             c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(t),"test"))
         response=self.reset()
-        self.assertEqual(response.json()["status"],"review")
+        self.assertEqual(response.json()["status"],"reset")
         after=self.read()
         self.assertEqual(after["cups"],t["cups"])
-        self.assertEqual(after["league"][0][0]["score"],[1,0])
-        self.assertTrue(after["league"][0][0]["reset_review"])
-        after["league"][0][0].pop("reset_review")
-        self.assertEqual(after,t)
+        self.assertIsNone(after["league"][0][0]["score"])
+        self.assertTrue(after["qualification_pending"])
+        self.assertEqual(self.admin.get("/api/relampagos").json()["tournaments"][0]["cups"],[])
+        fields=dict(self.fields,a=1,b=0,version=lightning.result_version(after["league"][0][0]))
+        self.assertEqual(self.admin.post("/admin/relampagos/result",data=fields,follow_redirects=False).status_code,303)
+        self.assertEqual(self.read()["cups"],t["cups"])
+        self.assertNotIn("qualification_pending",self.read())
 
     def test_captain_success_only_requested_fixture_and_stats(self):
         with patch.object(captains,'ea',return_value=[self.raw(),self.raw('3','4',mid='other')]) as ea:
-            response=self.client.post(self.url+'/buscar',data={'csrf':self.csrf},follow_redirects=True)
+            response=self.choose_ea(self.client,self.url,self.csrf,'ea-1')
         self.assertIn('Partido sincronizado con EA',response.text)
         self.assertIn('Tiros',response.text)
         self.assertEqual({call.args[1]['clubIds'] for call in ea.call_args_list},{'1','2'})
@@ -402,7 +413,7 @@ class ReportControls(unittest.TestCase):
         self.assertIn('EA no ha respondido correctamente',response.text)
         self.assertEqual(self.read(),self.t)
         with patch.object(captains,'ea',return_value=[raw]):
-            response=self.client.post(self.url+'/buscar',data={'csrf':self.csrf},follow_redirects=True)
+            response=self.choose_ea(self.client,self.url,self.csrf,'ea-1')
         self.assertIn('Jugador A',response.text);self.assertIn('9.1',response.text)
         self.assertEqual(self.read()['league'][0][0]['ea_players'][0][0],{'name':'Jugador A','Goles':2,'Nota':9.1})
 
@@ -410,7 +421,7 @@ class ReportControls(unittest.TestCase):
         with patch.object(captains,'ea',return_value=[]):
             response=self.client.post(self.url+'/buscar',data={'csrf':self.csrf},follow_redirects=True)
         self.assertIn('El sincronizado no está disponible. No se ha encontrado ningún partido. Puedes hacerlo manual.',response.text)
-        self.assertIn('<details class="lt-manual" open>',response.text)
+        self.assertIn('Introducir resultado manual',response.text)
         self.assertEqual(self.read(),self.t)
         self.client.post(self.url+'/reportar',data={'csrf':self.csrf,'ga':2,'gb':1})
         self.assertEqual(self.read(),self.t)
@@ -426,22 +437,23 @@ class ReportControls(unittest.TestCase):
         self.assertEqual(self.read(),self.t)
 
     def test_admin_visible_actions_and_failed_search(self):
+        panel=self.admin.get('/admin/relampagos').text
+        self.assertIn('Editar resultado',panel)
+        self.assertIn('Buscar equipo EA · A',panel)
+        self.assertIn('Buscar partidos EA',panel)
         with patch.object(captains,'ea',return_value=[]):
-            response=self.admin.post('/admin/relampagos/search-match',data=self.fields,follow_redirects=True)
-        self.assertIn('Editar resultado',response.text)
-        self.assertIn('Buscar equipo EA · A',response.text)
+            response=self.admin.post(self.url+'/buscar',data={'csrf':admin_panel.signature('captain-form:admin'),'mode':'list'})
         self.assertIn('No se ha encontrado ningún partido',response.text)
-        self.assertIn('<details class="admin-fold" open>',response.text)
         self.assertEqual(self.read(),self.t)
 
     def test_admin_verifies_same_manual_result_but_not_different(self):
-        fields=dict(self.fields,match=1)
+        url=self.url[:-1]+"1";csrf=admin_panel.signature('captain-form:admin')
         with patch.object(captains,'ea',return_value=[self.raw('3','4',score=(1,3))]):
-            response=self.admin.post('/admin/relampagos/search-match',data=fields,follow_redirects=True)
-        self.assertIn('EA devuelve un marcador distinto',response.text)
+            data=self.choose_ea(self.admin,url,csrf)
+        self.assertFalse(data['options'][0]['eligible'])
         self.assertEqual(self.read(),self.t)
         with patch.object(captains,'ea',return_value=[self.raw('3','4',score=(7,0))]):
-            response=self.admin.post('/admin/relampagos/search-match',data=fields,follow_redirects=True)
+            response=self.choose_ea(self.admin,url,csrf,'ea-1')
         self.assertIn('Partido sincronizado con EA',response.text)
         self.assertEqual(self.read()['league'][0][1]['score'],[7,0])
         self.assertEqual(self.read()['league'][0][1]['source'],'EA')
@@ -490,37 +502,86 @@ class ReportControls(unittest.TestCase):
         self.assertEqual(self.admin.post(self.url+'/buscar',data={'csrf':'invalid'},headers={'Accept':'application/json'}).status_code,403)
         self.assertEqual(self.client.post(self.url+'/buscar',data={'csrf':self.csrf},headers={'Accept':'application/json'}).status_code,403)
 
-    def test_inline_admin_can_verify_delayed_manual_result(self):
-        url='/relampagos/partido/test/-1/0/1/buscar';csrf=admin_panel.signature('captain-form:admin')
+    def test_inline_admin_delayed_manual_result_is_not_imported_outside_slot(self):
+        url=self.url[:-1]+"1";csrf=admin_panel.signature('captain-form:admin')
         correct=self.raw('3','4',score=(7,0),mid='late-official')
         correct['timestamp']+=35*60
-        different=self.raw('3','4',score=(2,0),mid='different-game')
-        with patch.object(captains,'ea',return_value=[correct,different]):
-            response=self.admin.post(url,data={'csrf':csrf},headers={'Accept':'application/json'})
-        self.assertEqual(response.json()['status'],'synced')
-        expected=copy.deepcopy(self.t)
-        expected['league'][0][1].update(source='EA',ea_match_id='late-official',ea_stats={'Tiros':[8,4]})
-        self.assertEqual(self.read(),expected)
+        with patch.object(captains,'ea',return_value=[correct]):
+            data=self.choose_ea(self.admin,url,csrf)
+        self.assertTrue(all(not o['eligible'] for o in data.get('options',[])))
+        self.assertEqual(self.read(),self.t)
 
-    def test_inline_admin_ambiguous_or_different_does_not_change_results(self):
-        url='/relampagos/partido/test/-1/0/1/buscar';csrf=admin_panel.signature('captain-form:admin')
-        one=self.raw('3','4',score=(7,0),mid='one');one['timestamp']+=35*60
+    def test_inline_admin_choices_require_selection(self):
+        url=self.url[:-1]+"1";csrf=admin_panel.signature('captain-form:admin')
+        one=self.raw('3','4',score=(7,0),mid='one')
         two=dict(one,matchId='two',timestamp=one['timestamp']+60)
         with patch.object(captains,'ea',return_value=[one,two]):
-            response=self.admin.post(url,data={'csrf':csrf},headers={'Accept':'application/json'})
-        self.assertEqual(response.json()['status'],'ambiguous')
-        self.assertEqual(self.read(),self.t)
-        with patch.object(captains,'ea',return_value=[self.raw('3','4',score=(2,0))]):
-            response=self.admin.post(url,data={'csrf':csrf},headers={'Accept':'application/json'})
-        self.assertEqual(response.json()['status'],'different')
-        self.assertEqual(self.read(),self.t)
+            data=self.choose_ea(self.admin,url,csrf)
+            self.assertEqual(data['status'],'choices')
+            self.assertEqual(len(data['options']),2)
+            self.assertEqual(self.read(),self.t)
+            chosen=self.choose_ea(self.admin,url,csrf,'two',False)
+        self.assertIn('sync=synced',chosen.headers['location'])
+        self.assertEqual(self.read()['league'][0][1]['ea_match_id'],'two')
 
     def test_captain_pending_search_does_not_widen_time_window(self):
         raw=self.raw();raw['timestamp']+=35*60
         with patch.object(captains,'ea',return_value=[raw]):
-            response=self.client.post(self.url+'/buscar',data={'csrf':self.csrf},headers={'Accept':'application/json'})
-        self.assertEqual(response.json()['status'],'not_found')
+            data=self.choose_ea(self.client,self.url,self.csrf)
+        self.assertTrue(all(not o['eligible'] for o in data.get('options',[])))
         self.assertEqual(self.read(),self.t)
+
+    def test_repeat_group_match_and_semifinal_never_auto_reuse(self):
+        t=self.read()
+        for day in t["league"]:
+            for m in day:m.update(score=[1,0],source="Manual")
+        lightning.qualify(t)
+        # A custom fixture repeats A v B, earlier game recorded manually.
+        earlier=t["league"][0][0]
+        later=t["cups"][0]["rounds"][0][0]
+        later.update(a="A",b="B",time=(self.when+timedelta(minutes=20)).isoformat(timespec="minutes"))
+        old=self.raw(mid="old");new=self.raw(mid="new")
+        old["timestamp"]=int((self.when.replace(tzinfo=captains.TZ)+timedelta(minutes=13)).timestamp())
+        new["startTime"]=(self.when.replace(tzinfo=captains.TZ)+timedelta(minutes=20)).isoformat()
+        new["timestamp"]=int((self.when.replace(tzinfo=captains.TZ)+timedelta(minutes=22)).timestamp())
+        with closing(lightning.database()) as c,c:
+            c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(t),"test"))
+        url="/relampagos/partido/test/0/0/0";csrf=admin_panel.signature("captain-form:admin")
+        with patch.object(captains,"ea",return_value=[old,new]):
+            data=self.choose_ea(self.admin,url,csrf)
+            options={x["id"]:x for x in data["options"]}
+            self.assertFalse(options["old"]["eligible"])
+            self.assertTrue(options["new"]["eligible"])
+            self.assertEqual(self.read(),t)
+            selected=self.choose_ea(self.admin,url,csrf,"new",False)
+            self.assertIn("sync=synced",selected.headers["location"])
+            self.assertEqual(self.read()["cups"][0]["rounds"][0][0]["ea_match_id"],"new")
+            self.assertEqual(self.reset(url).json()["status"],"reset")
+            data=self.choose_ea(self.admin,url,csrf)
+            self.assertFalse(next(x for x in data["options"] if x["id"]=="new")["eligible"])
+            self.assertIsNone(self.read()["cups"][0]["rounds"][0][0]["score"])
+
+    def test_save_first_draft_and_dropdown_survive_EA_failure(self):
+        names=[f"Club {i}" for i in range(10,18)]
+        data=dict(raw="\n".join(names),name="Borrador",tier="Gold",date="2026-12-25",start="22:20",close="19:00",interval="20",format="groups",save_first="1")
+        with patch.object(captains,"search",side_effect=RuntimeError("offline")) as search:
+            result=self.admin.post("/admin/relampagos/create",data=data,follow_redirects=False)
+            search.assert_not_called()
+        self.assertEqual(result.status_code,303)
+        draft=next(t for t in lightning.get_all() if t.get("draft"));tid=draft["id"]
+        self.assertEqual(draft["teams"],names)
+        self.assertIn("Buscar nombre o ID EA",self.admin.get(result.headers["location"]).text)
+        with patch.object(captains,"search",side_effect=RuntimeError("offline")):
+            response=self.admin.post("/admin/relampagos/lookup-draft",data={"id":tid,"csrf":admin_panel.signature("lookup-draft:"+tid)})
+        self.assertIn("8 equipos pendientes",response.text)
+        with patch.object(captains,"search_expanded",return_value=[("10",names[0])]),patch.object(captains,"club_skill_rating",return_value=2000):
+            result=self.admin.get("/admin/relampagos/verify",params={"id":tid,"team":names[0]})
+            self.assertIn('<select name="cid"',result.text)
+            self.assertEqual(self.admin.post("/admin/relampagos/verify",data={"id":tid,"team":names[0],"cid":"10","q":names[0]},follow_redirects=False).status_code,303)
+        draft=next(t for t in lightning.get_all() if t["id"]==tid)
+        self.assertEqual(draft["elo"],{names[0]:2000})
+        self.assertEqual(set(draft["teams"]),set(names))
+        self.assertNotIn(tid,[t["id"] for t in self.client.get("/api/relampagos").json()["tournaments"]])
 
     def test_settings_rename_and_schedule_only_edit_database(self):
         # A played match is retained exactly except its explicitly corrected display name.
