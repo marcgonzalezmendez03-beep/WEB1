@@ -107,10 +107,10 @@ async def refresh_matches(request: __import__('fastapi').Request):
 @app.get('/api/radio/config')
 def radio_config():
     # Only configure audio that the club has permission to use on this website.
-    # No default external station stream, proxy, or automatic playback.
+    # Direct station stream; no proxy or automatic playback. Environment can override or disable it.
     from urllib.parse import urlsplit
-    url = os.getenv('CLUB_RADIO_AUDIO_URL', '').strip()
-    name = os.getenv('CLUB_RADIO_NAME', 'Radio del club').strip()[:80] or 'Radio del club'
+    url = os.getenv('CLUB_RADIO_AUDIO_URL', 'https://mdstrm.com/audio/65afe4a0357cec56667ac739/icecast.audio').strip()
+    name = os.getenv('CLUB_RADIO_NAME', 'Flaix FM').strip()[:80] or 'Radio del club'
     try:
         parsed = urlsplit(url)
         valid = (parsed.scheme == 'https' and bool(parsed.hostname) and not parsed.username and not parsed.password) or (url.startswith('/') and not url.startswith('//') and not parsed.netloc and not parsed.scheme and '\\' not in url)
