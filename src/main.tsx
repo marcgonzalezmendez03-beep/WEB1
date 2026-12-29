@@ -31,7 +31,7 @@ const links: {id:Page;name:string;description:string;number:string}[] = [
  {id:'alineacion',name:'Alineación',description:'Crea tu once y cambia la formación',number:'05'},
  {id:'media',name:'Media Hub',description:'Estudio creativo · vídeo, gráficos y Twitch',number:'06'}
 ];
-const initialPlayers=[['ADRIAN','POR','1'],['GERARD','POR','20'],['ADRIAN','DFC','14'],['ISMAEL','DFC','4'],['PARRITA','DFC','5'],['LITO','DFC','24'],['JONATHAN','DFC','23'],['JACK','LI','99'],['PENSUKU','LD','19'],['MANUEL','LD','18'],['LOREN','MC','29'],['MARC','MC','21'],['ELLIOT','MCO','11'],['BRIAN','EI','10'],['ERIC','DC','12'],['TXOMIN','MC','16','none'],['EXPO','DC','7','none']];
+const initialPlayers=[['ADRIAN','POR','1','/players/adrian-gk-20261229.webp'],['GERARD','POR','20'],['ADRIAN','DFC','14'],['ISMAEL','DFC','4'],['PARRITA','DFC','5'],['LITO','DFC','24'],['JONATHAN','DFC','23'],['ARIDAY','DFC','15','/players/ariday-20261229.webp'],['LUIS','DFC','79','/players/luis-20261229.webp'],['JACK','LI','99'],['PENSUKU','LD','19','/players/pensuku-20261229.webp'],['MANUEL','LD','18','/players/manuel-20261229.webp'],['LOREN','MC','29'],['MARC','MC','21'],['ELLIOT','MCO','11'],['BRIAN','EI','10'],['ERIC','DC','12'],['TXOM1N','MC','16','/players/txom1n-20261229.webp'],['EXPO','DC','7','none']];
 function Standings({competition}:{competition:Competition}){
  const rows=competition.standings||[];
  if(!rows.length)return <div className="note">Clasificación pendiente de datos verificados. <a href={competition.id==='afj'?'https://www.eafcstats.es/competitions/259':competition.id==='vpg'?'https://virtualprogaming.com/league/quinta-division-c':'https://virtualprogaming.com/league/superliga-zero-spain'} target="_blank" rel="noreferrer">Ver fuente oficial ↗</a></div>;
@@ -474,7 +474,7 @@ const afjFinal:Competition={"id":"afj","name":"AFJ 4ª División · Grupo A","st
 function withAfjFinal(items:Competition[]):Competition[]{return [...items.filter(c=>c.id!=='afj'),{...items.find(c=>c.id==='afj'),...afjFinal}];}
 function App(){
  const [players,setPlayers]=useState<string[][]>(initialPlayers);
- useEffect(()=>{fetch('/api/roster',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('Plantilla no disponible');return r.json()}).then(d=>{if(Array.isArray(d.players))setPlayers(d.players.map((p:string[])=>String(p[2])==='16'&&['CHOMIN','TXOMIN'].includes(String(p[0]).trim().toUpperCase())?['TXOMIN',...p.slice(1)]:p))}).catch(()=>{});},[]);
+ useEffect(()=>{fetch('/api/roster',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('Plantilla no disponible');return r.json()}).then(d=>{if(Array.isArray(d.players))setPlayers(d.players.map((p:string[])=>String(p[2])==='16'&&['CHOMIN','TXOMIN'].includes(String(p[0]).trim().toUpperCase())?['TXOM1N',...p.slice(1)]:p))}).catch(()=>{});},[]);
  const [page,setPage]=useState<Page>(new URLSearchParams(location.search).get('overlay')==='lineup'?'overlays':'inicio');
  const [lightningPublished,setLightningPublished]=useState(false);
  useEffect(()=>{let active=true;async function refresh(){try{const res=await fetch('/api/relampagos',{cache:'no-store'});if(!res.ok)return;const data=await res.json();if(active&&Array.isArray(data.tournaments))setLightningPublished(data.tournaments.some((t:{date?:string})=>typeof t.date==='string'&&t.date>=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Madrid'}).format(new Date())))}catch{}}refresh();const id=setInterval(refresh,30000);return()=>{active=false;clearInterval(id)}},[]);

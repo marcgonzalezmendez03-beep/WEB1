@@ -18,7 +18,7 @@ def valid_admin_password(password):
         return bool(configured) and hmac.compare_digest(password,configured)
     derived=hashlib.pbkdf2_hmac("sha256",password.encode(),bytes.fromhex(_ADMIN_SALT),260000).hex()
     return hmac.compare_digest(derived,_ADMIN_HASH)
-DEFAULT_ROSTER = [['ADRIAN','POR','1'],['GERARD','POR','20'],['ADRIAN','DFC','14'],['ISMAEL','DFC','4'],['PARRITA','DFC','5'],['LITO','DFC','24'],['JONATHAN','DFC','23'],['JACK','LI','99'],['PENSUKU','LD','19'],['MANUEL','LD','18'],['LOREN','MC','29'],['MARC','MC','21'],['ELLIOT','MCO','11'],['BRIAN','EI','10'],['ERIC','DC','12'],['TXOMIN','MC','16','none'],['EXPO','DC','7','none']]
+DEFAULT_ROSTER = [['ADRIAN','POR','1','/players/adrian-gk-20261229.webp'],['GERARD','POR','20'],['ADRIAN','DFC','14'],['ISMAEL','DFC','4'],['PARRITA','DFC','5'],['LITO','DFC','24'],['JONATHAN','DFC','23'],['ARIDAY','DFC','15','/players/ariday-20261229.webp'],['LUIS','DFC','79','/players/luis-20261229.webp'],['JACK','LI','99'],['PENSUKU','LD','19','/players/pensuku-20261229.webp'],['MANUEL','LD','18','/players/manuel-20261229.webp'],['LOREN','MC','29'],['MARC','MC','21'],['ELLIOT','MCO','11'],['BRIAN','EI','10'],['ERIC','DC','12'],['TXOM1N','MC','16','/players/txom1n-20261229.webp'],['EXPO','DC','7','none']]
 LEAGUES = {"vpg":"VPG 5ª División", "afj":"AFJ 4ª División", "bronze":"Bronze Zero", "friendly":"Amistosos"}
 
 # Automatic league assignment: verified team names and Madrid local match time.
@@ -227,6 +227,37 @@ def classify_pending(c):
             count += c.execute("UPDATE matches SET league=?,league_origin=? WHERE id=? AND COALESCE(league_origin,'')!='manual'",(league,origin,row["id"])).rowcount
     return count
 
+# Apply this specific roster refresh only once, without replacing the roster or
+# changing any existing player's role, dorsal, or unrelated settings.
+def apply_roster_refresh_20261229(c):
+    marker = c.execute("INSERT OR IGNORE INTO roster_migrations(name) VALUES('roster_refresh_20261229')")
+    if not marker.rowcount:
+        return
+    players = json.loads(c.execute("SELECT players FROM roster_state WHERE id=1").fetchone()[0])
+    portraits = {
+        ("ADRIAN", "1"): "adrian-gk",
+        ("PENSUKU", "19"): "pensuku",
+        ("PENSU", "19"): "pensuku",
+        ("MANUEL", "18"): "manuel",
+        ("CHOMIN", "16"): "txom1n",
+        ("TXOMIN", "16"): "txom1n",
+        ("TXOM1N", "16"): "txom1n",
+        ("ARIDAY", "15"): "ariday",
+        ("LUIS", "79"): "luis",
+    }
+    for p in players:
+        name, number = str(p[0]).strip().upper(), str(p[2])
+        filename = portraits.get((name, number))
+        if not filename:
+            continue
+        if filename == "txom1n":
+            p[0] = "TXOM1N"
+        p[3:4] = [f"/players/{filename}-20261229.webp"]
+    for name, number, filename in (("ARIDAY", "15", "ariday"), ("LUIS", "79", "luis")):
+        if not any(str(p[0]).strip().upper() == name or str(p[2]) == number for p in players):
+            players.append([name, "DFC", number, f"/players/{filename}-20261229.webp"])
+    c.execute("UPDATE roster_state SET players=? WHERE id=1", (json.dumps(players),))
+
 def conn():
     Path(DB).parent.mkdir(parents=True,exist_ok=True)
     from database import connect
@@ -249,6 +280,7 @@ def conn():
         roster=json.loads(c.execute("SELECT players FROM roster_state WHERE id=1").fetchone()[0])
         roster=[p for p in roster if not (len(p)>=3 and str(p[0]).strip().upper() in {"SAUL","SAÚL"} and str(p[2])=="33")]
         c.execute("UPDATE roster_state SET players=? WHERE id=1",(json.dumps(roster),))
+    apply_roster_refresh_20261229(c)
     c.commit()
     return c
 def signature(value):
@@ -442,10 +474,10 @@ def roster_read(c):
             p[1] = new_pos
             changed = True
     for p in players:
-        if str(p[0]).upper()=="CHOMIN" and str(p[2])=="16":
-            p[0]="TXOMIN"
+        if str(p[0]).strip().upper() in {"CHOMIN", "TXOMIN"} and str(p[2])=="16":
+            p[0]="TXOM1N"
             changed=True
-    for new_player in (["TXOMIN","MC","16","none"], ["EXPO","DC","7","none"]):
+    for new_player in (["TXOM1N","MC","16","/players/txom1n-20261229.webp"], ["EXPO","DC","7","none"]):
         if not any(str(p[0]).upper()==new_player[0] or str(p[2])==new_player[2] for p in players):
             players.append(new_player)
             changed = True
