@@ -479,7 +479,7 @@ function withAfjFinal(items:Competition[]):Competition[]{return [...items.filter
 function App(){
  const [players,setPlayers]=useState<string[][]>(initialPlayers);
  useEffect(()=>{fetch('/api/roster',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('Plantilla no disponible');return r.json()}).then(d=>{if(Array.isArray(d.players))setPlayers(d.players.map((p:string[])=>String(p[2])==='16'&&['CHOMIN','TXOMIN'].includes(String(p[0]).trim().toUpperCase())?['TXOM1N',...p.slice(1)]:p))}).catch(()=>{});},[]);
- const [page,setPage]=useState<Page>(new URLSearchParams(location.search).get('overlay')==='lineup'?'overlays':new URLSearchParams(location.search).get('studio')==='3d'?'media':'inicio');
+ const [page,setPage]=useState<Page>(new URLSearchParams(location.search).get('overlay')==='lineup'?'overlays':new URLSearchParams(location.search).get('studio')==='3d'?'media':(['media','season','overlays'].includes(new URLSearchParams(location.search).get('admin_view')||'')?new URLSearchParams(location.search).get('admin_view') as Page:'inicio'));
  const [lightningPublished,setLightningPublished]=useState(false);
  useEffect(()=>{let active=true;async function refresh(){try{const res=await fetch('/api/relampagos',{cache:'no-store'});if(!res.ok)return;const data=await res.json();if(active&&Array.isArray(data.tournaments))setLightningPublished(data.tournaments.some((t:{date?:string})=>typeof t.date==='string'&&t.date>=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Madrid'}).format(new Date())))}catch{}}refresh();const id=setInterval(refresh,30000);return()=>{active=false;clearInterval(id)}},[]);
  const [playerIndex,setPlayerIndex]=useState(0);
