@@ -12,15 +12,22 @@ from admin_panel import conn, guard, page, session_user, hash_password, signatur
 from lightning import database, get_all, qualify, advance, result_version, admin_fixture_url, edit_result_form, report_styles, crest_placeholder, correct_result, clear_result, reconcile_qualification, reconcile_rounds
 router=APIRouter()
 TZ=ZoneInfo("Europe/Madrid")
+MAX_MANAGERS_PER_CLUB = 3
 def esc(v): return html.escape(str(v if v is not None else ""),quote=True)
 def db():
     c=database()
     c.execute("CREATE TABLE IF NOT EXISTS captain_links (username TEXT PRIMARY KEY, club_id TEXT NOT NULL, club_name TEXT NOT NULL, approved INTEGER NOT NULL DEFAULT 0)")
-    c.execute("CREATE UNIQUE INDEX IF NOT EXISTS captain_approved_club ON captain_links(club_id) WHERE approved=1")
+    # Existing deployments enforced one captain via a partial unique index.
+    # Replace only that index, preserving every account, club and tournament link.
+    c.execute("CREATE INDEX IF NOT EXISTS captain_approved_club_lookup ON captain_links(club_id) WHERE approved=1")
+    c.execute("DROP INDEX IF EXISTS captain_approved_club")
     c.execute("CREATE TABLE IF NOT EXISTS tournament_links (tournament TEXT, team TEXT, club_id TEXT, PRIMARY KEY(tournament,team), UNIQUE(tournament,club_id))")
     c.execute("CREATE TABLE IF NOT EXISTS ea_used (match_id TEXT PRIMARY KEY)")
     c.commit()
     return c
+def manager_count(c, club_id):
+    return int(c.execute("SELECT COUNT(*) FROM captain_links WHERE club_id=? AND approved=1",(club_id,)).fetchone()[0])
+
 def ea_client():
     from fc_clubs_api import FC27API
     return FC27API(platform=os.getenv("EA_PLATFORM","common-gen5"),timeout=15,timezone="Europe/Madrid")
@@ -298,8 +305,10 @@ def profile(req:Request,q:str=""):
     with closing(db()) as c:
         link=c.execute("SELECT * FROM captain_links WHERE username=?",(u,)).fetchone()
         assigned=c.execute("SELECT * FROM tournament_links WHERE club_id=?",(link["club_id"],)).fetchall() if link and link["approved"] else []
-    s='<h1>Mi centro de competición</h1><p>Capitán · '+esc(u)+' · <a href="/logout">Cerrar sesión</a></p><article><h2>Vincular equipo de EA SPORTS</h2>'
-    if link:s+='<div class="captain-club-preview">'+captain_crest_markup(link["club_id"])+'<div><strong>'+esc(link["club_name"])+'</strong><small>EA ID '+esc(link["club_id"])+' · '+("Aprobado" if link["approved"] else "Pendiente de aprobación")+'</small></div></div>'
+        occupied=manager_count(c,link["club_id"]) if link else 0
+    s='<h1>Mi centro de competición</h1><p>Mánager · '+esc(u)+' · <a href="/logout">Cerrar sesión</a></p><article><h2>Vincular equipo de EA SPORTS</h2><p>Hasta tres mánagers por club, con aprobación individual.</p>'
+    if link:s+='<div class="captain-club-preview">'+captain_crest_markup(link["club_id"])+'<div><strong>'+esc(link["club_name"])+'</strong><small>EA ID '+esc(link["club_id"])+' · '+("Aprobado" if link["approved"] else "Pendiente de aprobación")+' · '+str(occupied)+'/'+str(MAX_MANAGERS_PER_CLUB)+' mánagers</small></div></div>'
+    if link and not link["approved"] and occupied>=MAX_MANAGERS_PER_CLUB:s+='<p>El club tiene todas sus plazas ocupadas. Tu solicitud quedará pendiente hasta que haya una plaza disponible.</p>'
     if not link or not link["approved"]:
         s+='<form method="get" action="/perfil"><input name="q" placeholder="Nombre o ID de club EA" maxlength="250" required value="'+esc(q)+'"><button>Buscar club</button></form>'
         if q.strip():
@@ -333,6 +342,7 @@ async def link(req:Request):
     cid=f.get("id","")
     if cid not in results: raise HTTPException(400,"Club no encontrado")
     with closing(db()) as c,c:
+        c.execute("BEGIN IMMEDIATE")
         old=c.execute("SELECT approved FROM captain_links WHERE username=?",(u,)).fetchone()
         if old and old[0]:raise HTTPException(409,"Solicita al administrador cambiar tu club")
         c.execute("INSERT OR REPLACE INTO captain_links VALUES(?,?,?,0)",(u,cid,results[cid]))
@@ -345,20 +355,29 @@ def admin(req:Request):
         links=c.execute("SELECT * FROM tournament_links").fetchall()
     pending=[x for x in rows if x["club_id"] and not x["approved"]]
     approved=[x for x in rows if x["approved"]]
+    approved_clubs={}
+    occupied_by_club={}
+    for x in approved:
+        approved_clubs.setdefault(x["club_id"],x)
+        occupied_by_club[x["club_id"]]=occupied_by_club.get(x["club_id"],0)+1
     unlinked=[x for x in rows if not x["club_id"]]
-    s='<div class="admin-intro"><div><h1>Usuarios y clubes</h1><p>Revisa las solicitudes de capitán y las vinculaciones con EA SPORTS FC.</p></div></div>'
-    s+='<div class="admin-kpis"><div class="admin-kpi"><span>USUARIOS</span><strong>'+str(len(rows))+'</strong></div><div class="admin-kpi"><span>SOLICITUDES PENDIENTES</span><strong>'+str(len(pending))+'</strong></div><div class="admin-kpi"><span>CLUBES APROBADOS</span><strong>'+str(len(approved))+'</strong></div><div class="admin-kpi"><span>SIN VINCULAR</span><strong>'+str(len(unlinked))+'</strong></div></div>'
+    s='<div class="admin-intro"><div><h1>Usuarios y clubes</h1><p>Aprueba hasta tres mánagers por club de EA SPORTS FC. Cada usuario tiene sus propios permisos.</p></div></div>'
+    s+='<div class="admin-kpis"><div class="admin-kpi"><span>USUARIOS</span><strong>'+str(len(rows))+'</strong></div><div class="admin-kpi"><span>SOLICITUDES PENDIENTES</span><strong>'+str(len(pending))+'</strong></div><div class="admin-kpi"><span>CLUBES APROBADOS</span><strong>'+str(len(approved_clubs))+'</strong><small>'+str(len(approved))+' mánagers aprobados</small></div><div class="admin-kpi"><span>SIN VINCULAR</span><strong>'+str(len(unlinked))+'</strong></div></div>'
     s+='<section id="solicitudes" style="scroll-margin-top:85px"><div class="admin-box-title"><h2>Solicitudes de capitán</h2><span class="admin-count">'+str(len(pending))+' pendientes</span></div>'
     def captain_row(x, state, label):
-        result='<div class="captain-row">'+captain_crest_markup(x["club_id"])+'<div class="captain-identity"><strong>'+esc(x["club_name"] or "Sin club vinculado")+'</strong><small>Usuario: '+esc(x["username"])+(' · EA ID '+esc(x["club_id"]) if x["club_id"] else '')+'</small></div><span class="captain-state '+state+'">'+label+'</span>'
+        occupied=occupied_by_club.get(x["club_id"],0)
+        full=bool(x["club_id"] and not x["approved"] and occupied>=MAX_MANAGERS_PER_CLUB)
+        manager_label=(' · '+str(occupied)+'/'+str(MAX_MANAGERS_PER_CLUB)+' mánagers') if x["club_id"] else ''
+        if full:label="Sin plazas"
+        result='<div class="captain-row">'+captain_crest_markup(x["club_id"])+'<div class="captain-identity"><strong>'+esc(x["club_name"] or "Sin club vinculado")+'</strong><small>Usuario: '+esc(x["username"])+(' · EA ID '+esc(x["club_id"]) if x["club_id"] else '')+manager_label+'</small></div><span class="captain-state '+state+'">'+label+'</span>'
         if x["club_id"]:
-            result+='<form method="post" action="/admin/capitanes/approval">'+hidden("admin")+'<input type="hidden" name="username" value="'+esc(x["username"])+'"><button name="approved" value="'+("0" if x["approved"] else "1")+'">'+("Revocar" if x["approved"] else "Aprobar club")+'</button></form>'
+            result+='<form method="post" action="/admin/capitanes/approval">'+hidden("admin")+'<input type="hidden" name="username" value="'+esc(x["username"])+'"><button name="approved" value="'+("0" if x["approved"] else "1")+'"'+(' disabled title="Máximo de tres mánagers aprobados"' if full else '')+'>'+("Revocar" if x["approved"] else "Aprobar club")+'</button></form>'
         return result+'</div>'
     for x in pending:s+=captain_row(x,"pending","Pendiente")
     if not pending:s+='<div class="admin-box"><p>No hay solicitudes de capitán pendientes.</p></div>'
-    s+='</section><details class="admin-fold"><summary><strong>Clubes aprobados</strong><span class="admin-count">'+str(len(approved))+'</span></summary><div class="admin-fold-body">'
+    s+='</section><details class="admin-fold"><summary><strong>Mánagers aprobados</strong><span class="admin-count">'+str(len(approved))+'</span></summary><div class="admin-fold-body">'
     for x in approved:s+=captain_row(x,"approved","Aprobado")
-    if not approved:s+='<p>No hay clubes aprobados.</p>'
+    if not approved:s+='<p>No hay mánagers aprobados.</p>'
     s+='</div></details><details class="admin-fold"><summary><strong>Usuarios sin club</strong><span class="admin-count">'+str(len(unlinked))+'</span></summary><div class="admin-fold-body">'
     for x in unlinked:s+=captain_row(x,"","Sin vincular")
     if not unlinked:s+='<p>No hay usuarios sin club.</p>'
@@ -368,7 +387,11 @@ def admin(req:Request):
         s+='<details class="admin-fold"><summary>'+esc(t["name"])+'</summary><div class="admin-fold-body">'
         for team in t["teams"]:
             current=next((x["club_id"] for x in links if x["tournament"]==t["id"] and x["team"]==team),"")
-            s+='<form method="post" action="/admin/capitanes/assign">'+hidden("admin")+'<input type="hidden" name="tournament" value="'+esc(t["id"])+'"><input type="hidden" name="team" value="'+esc(team)+'"><strong>'+esc(team)+'</strong><select name="club_id"><option value="">Sin asignar</option>'+''.join('<option value="'+esc(x["club_id"])+'"'+(' selected' if x["club_id"]==current else '')+'>'+esc(x["club_name"])+'</option>' for x in rows if x["approved"])+'</select><button>Guardar</button></form>'
+            options='<option value="">Sin asignar</option>'+''.join('<option value="'+esc(x["club_id"])+'"'+(' selected' if x["club_id"]==current else '')+'>'+esc(x["club_name"])+'</option>' for x in approved_clubs.values())
+            if current and current not in approved_clubs:
+                club_name=next((x["club_name"] for x in rows if x["club_id"]==current),None) or team
+                options+='<option value="'+esc(current)+'" selected>'+esc(club_name)+' · EA ID '+esc(current)+' (sin mánager aprobado)</option>'
+            s+='<form method="post" action="/admin/capitanes/assign">'+hidden("admin")+'<input type="hidden" name="tournament" value="'+esc(t["id"])+'"><input type="hidden" name="team" value="'+esc(team)+'"><strong>'+esc(team)+'</strong><select name="club_id">'+options+'</select><button>Guardar</button></form>' 
         s+='</div></details>'
     return page(s+'</article><p><a href="/admin/relampagos">Gestionar resultados e incidencias →</a></p>'+captain_crest_ui(), section='captains')
 @router.post("/admin/capitanes/account")
@@ -383,13 +406,24 @@ async def account(req:Request):
 @router.post("/admin/capitanes/approval")
 async def approval(req:Request):
     guard(req);f=await form(req,"admin")
-    try:
-        with closing(db()) as c,c:
-            if f.get("approved")!="1":
-                c.execute("DELETE FROM tournament_links WHERE club_id IN (SELECT club_id FROM captain_links WHERE username=?)",(f.get("username"),))
-            c.execute("UPDATE captain_links SET approved=? WHERE username=?",(int(f.get("approved")=="1"),f.get("username")))
-    except sqlite3.IntegrityError:raise HTTPException(409,"Club ya aprobado para otro capitán")
-    return RedirectResponse("/admin/capitanes",303)
+    username=f.get("username","")
+    decision=f.get("approved")
+    if not username or decision not in ("0","1"):
+        raise HTTPException(400,"Solicitud de aprobación inválida")
+    with closing(db()) as c,c:
+        # Serialize the count + update. PostgreSQL maps BEGIN IMMEDIATE to
+        # its existing transaction advisory lock; SQLite uses a write lock.
+        c.execute("BEGIN IMMEDIATE")
+        row=c.execute("SELECT club_id,approved FROM captain_links WHERE username=?",(username,)).fetchone()
+        if not row:
+            raise HTTPException(404,"Solicitud no encontrada")
+        approved=int(decision=="1")
+        if approved and not row["approved"] and manager_count(c,row["club_id"])>=MAX_MANAGERS_PER_CLUB:
+            raise HTTPException(409,"Este club ya tiene 3 mánagers aprobados. Revoca uno para habilitar otra plaza.")
+        # An EA link belongs to the actual team, not to an individual account.
+        # Revoking one manager must never detach the club from its tournaments.
+        c.execute("UPDATE captain_links SET approved=? WHERE username=?",(approved,username))
+    return RedirectResponse("/admin/capitanes#solicitudes",303)
 @router.post("/admin/capitanes/assign")
 async def assign(req:Request):
     guard(req);f=await form(req,"admin");tid=f.get("tournament");team=f.get("team");cid=f.get("club_id")
@@ -399,7 +433,9 @@ async def assign(req:Request):
             if not cid:c.execute("DELETE FROM tournament_links WHERE tournament=? AND team=?",(tid,team))
             elif c.execute("SELECT 1 FROM captain_links WHERE club_id=? AND approved=1",(cid,)).fetchone():
                 c.execute("INSERT INTO tournament_links VALUES(?,?,?) ON CONFLICT(tournament,team) DO UPDATE SET club_id=excluded.club_id",(tid,team,cid))
-            else:raise HTTPException(400,"Club no aprobado")
+            elif not c.execute("SELECT 1 FROM tournament_links WHERE tournament=? AND team=? AND club_id=?",(tid,team,cid)).fetchone():
+                raise HTTPException(400,"Club no aprobado")
+            # An existing official EA link can be retained without an approved manager.
     except sqlite3.IntegrityError:raise HTTPException(409,"Club ya asignado")
     return RedirectResponse("/admin/capitanes",303)
 # One-time data repair for the 19 December tournament. The official EA club

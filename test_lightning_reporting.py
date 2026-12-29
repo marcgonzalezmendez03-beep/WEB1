@@ -485,6 +485,42 @@ class ReportControls(unittest.TestCase):
         self.assertIn('data-lt-team="A"',detail.text)
         self.assertIn('data-lt-team="B"',detail.text)
 
+    def test_shared_managers_keep_club_links_and_cannot_confirm_both_sides(self):
+        csrf=admin_panel.signature("captain-form:admin")
+        with closing(captains.db()) as c,c:
+            c.executemany("INSERT INTO captain_links VALUES(?,?,?,?)",[("alice2","1","A",0),("alice3","1","A",0),("alice4","1","A",0)])
+        def approve(name,value="1"):
+            return self.admin.post("/admin/capitanes/approval",data={"csrf":csrf,"username":name,"approved":value},follow_redirects=False)
+        self.assertEqual(approve("alice2").status_code,303)
+        self.assertEqual(approve("alice3").status_code,303)
+        self.assertEqual(approve("alice4").status_code,409)
+        endpoint="/api/relampagos/test/report-access"
+        self.login("alice")
+        allowed=set(self.client.get(endpoint).json()["allowed"])
+        self.assertEqual(allowed,{"-1/0/0","-1/1/0","-1/2/0"})
+        for name in ("alice2","alice3"):
+            self.login(name)
+            self.assertEqual(set(self.client.get(endpoint).json()["allowed"]),allowed)
+        self.login("alice4")
+        self.assertEqual(self.client.get(endpoint).json()["allowed"],[])
+        self.login("alice")
+        self.client.post(self.url+"/reportar",data={"csrf":self.csrf,"ga":2,"gb":1})
+        self.login("alice2")
+        self.client.post(self.url+"/reportar",data={"csrf":self.csrf,"ga":2,"gb":1})
+        self.assertIsNone(self.read()["league"][0][0]["score"])
+        self.assertEqual(approve("alice2","0").status_code,303)
+        self.assertEqual(self.client.get(endpoint).json()["allowed"],[])
+        self.login("alice3")
+        self.assertEqual(set(self.client.get(endpoint).json()["allowed"]),allowed)
+        self.login("bob")
+        self.client.post(self.url+"/reportar",data={"csrf":self.csrf,"ga":2,"gb":1})
+        self.assertEqual(self.read()["league"][0][0]["score"],[2,1])
+        for name in ("alice","alice3"):
+            self.assertEqual(approve(name,"0").status_code,303)
+        with closing(captains.db()) as c:
+            self.assertEqual(captains.manager_count(c,"1"),0)
+            self.assertEqual(c.execute("SELECT club_id FROM tournament_links WHERE tournament=? AND team=?",("test","A")).fetchone()[0],"1")
+
     def test_inline_access_is_scoped_to_authorized_fixtures(self):
         endpoint='/api/relampagos/test/report-access'
         admin=self.admin.get(endpoint).json()
@@ -614,5 +650,6 @@ class ReportControls(unittest.TestCase):
         self.assertEqual(self.read(),self.t)
 
 if __name__=='__main__':unittest.main()
+
 
 

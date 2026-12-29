@@ -35,6 +35,8 @@ class PostgreSQLCurrent(unittest.TestCase):
             with closing(admin_panel.conn()) as c,c:
                 c.execute("INSERT INTO roster_portraits VALUES(?,?)",("test-portrait",b"\x00\x01\xff"))
                 captains.report_table(c)
+                # Simulate an existing production snapshot with one-manager constraint.
+                c.execute("CREATE UNIQUE INDEX captain_approved_club ON captain_links(club_id) WHERE approved=1")
             with closing(sqlite3.connect(admin_panel.DB)) as c, tempfile.TemporaryDirectory() as folder:
                 target=Path(folder)/"backup.sqlite3"
                 with closing(sqlite3.connect(target)) as dst:
@@ -58,6 +60,20 @@ class PostgreSQLCurrent(unittest.TestCase):
                 with closing(captains.db()) as c:
                     self.assertEqual(c.execute("SELECT COUNT(*) FROM tournament_links").fetchone()[0],8)
                     self.assertEqual(c.execute("SELECT image FROM roster_portraits WHERE id=?",("test-portrait",)).fetchone()[0],b"\x00\x01\xff")
+                # Exercise the actual manager approval transaction under the restricted PG role.
+                with closing(captains.db()) as c,c:
+                    c.executemany("INSERT INTO captain_links VALUES(?,?,?,?)",[("alice2","1","A",0),("alice3","1","A",0),("alice4","1","A",0)])
+                manager_csrf=admin_panel.signature("captain-form:admin")
+                def approve(name,value="1"):
+                    return report.admin.post("/admin/capitanes/approval",data={"csrf":manager_csrf,"username":name,"approved":value},follow_redirects=False)
+                self.assertEqual(approve("alice2").status_code,303)
+                self.assertEqual(approve("alice3").status_code,303)
+                self.assertEqual(approve("alice4").status_code,409)
+                self.assertEqual(approve("alice2","0").status_code,303)
+                self.assertEqual(approve("alice4").status_code,303)
+                with closing(captains.db()) as c:
+                    self.assertEqual(captains.manager_count(c,"1"),3)
+                    self.assertEqual(c.execute("SELECT COUNT(*) FROM tournament_links").fetchone()[0],8)
                 fields=dict(report.fields,match=1)
                 with patch.object(captains,"ea",return_value=[report.raw("3","4",score=(7,0))]):
                     resp=report.choose_ea(report.admin,report.url[:-1]+"1",admin_panel.signature("captain-form:admin"),"ea-1")
@@ -117,4 +133,5 @@ class PostgreSQLCurrent(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
 

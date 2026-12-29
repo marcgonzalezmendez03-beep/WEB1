@@ -71,6 +71,45 @@ class AdminUITests(unittest.TestCase):
         self.assertIn('data-captain-crest="789"',profile.text)
         self.assertIn("Solicitar vinculación",profile.text)
 
+    def test_three_managers_and_concurrent_last_slot(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        with closing(captains.db()) as c,c:
+            c.executemany("INSERT INTO users VALUES(?,?,?)",[("manager2","salt","hash"),("manager3","salt","hash"),("manager4","salt","hash")])
+            c.executemany("INSERT INTO captain_links VALUES(?,?,?,?)",[(u,"123","Solicitado <FC>",0) for u in ("manager2","manager3","manager4")])
+            # Simulate the legacy production unique index, with existing data intact.
+            c.execute("CREATE UNIQUE INDEX captain_approved_club ON captain_links(club_id) WHERE approved=1")
+        csrf=admin_panel.signature("captain-form:admin")
+        def approval(name,approved="1"):
+            with TestClient(self.admin.app) as client:
+                client.cookies.set("intocables_admin",self.admin.cookies.get("intocables_admin"))
+                return client.post("/admin/capitanes/approval",data={"username":name,"approved":approved,"csrf":csrf},follow_redirects=False)
+        self.assertEqual(self.member.post("/admin/capitanes/approval",data={"username":"pete","approved":"1","csrf":csrf}).status_code,401)
+        self.assertEqual(approval("pete").status_code,303)
+        self.assertEqual(approval("manager2").status_code,303)
+        barrier=Barrier(2)
+        def last_slot(name):
+            barrier.wait(timeout=5)
+            return name,approval(name).status_code
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes=dict(pool.map(last_slot,("manager3","manager4")))
+        self.assertEqual(sorted(outcomes.values()),[303,409])
+        winner=next(name for name,status in outcomes.items() if status==303)
+        waiting=next(name for name,status in outcomes.items() if status==409)
+        self.assertEqual(approval(winner).status_code,303)  # idempotent approval
+        with closing(captains.db()) as c:
+            self.assertEqual(captains.manager_count(c,"123"),3)
+            self.assertEqual(captains.manager_count(c,"456"),1)
+            self.assertIsNone(c.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='captain_approved_club'").fetchone())
+        response=self.admin.get("/admin/capitanes")
+        self.assertIn("3/3 mánagers",response.text)
+        self.assertIn('disabled title="Máximo de tres mánagers aprobados"',response.text)
+        self.assertIn("<span>CLUBES APROBADOS</span><strong>2</strong>",response.text)
+        self.assertEqual(approval("manager2","0").status_code,303)
+        self.assertEqual(approval(waiting).status_code,303)
+        with closing(captains.db()) as c:
+            self.assertEqual(captains.manager_count(c,"123"),3)
+
     def test_crest_endpoint_auth_and_official_metadata(self):
         self.assertEqual(self.public.get("/api/captains/club-crests?ids=123").status_code,401)
         self.assertEqual(self.admin.get("/api/captains/club-crests?ids=invalid").status_code,400)
