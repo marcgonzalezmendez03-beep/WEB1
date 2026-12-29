@@ -163,7 +163,7 @@ def admin_news(req: Request):
           <input type="hidden" name="csrf" value="{csrf}"><button style="margin-top:16px;background:#64333b;color:white">Eliminar</button></form></article>""")
     if not rows:
         parts.append("<p>Todavía no hay noticias. Las nuevas publicaciones aparecerán en la portada tras revisarlas.</p>")
-    response = admin_panel.page("".join(parts))
+    response = admin_panel.page("".join(parts), section="news")
     response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -213,3 +213,4 @@ def delete_news(news_id: str, req: Request, csrf: str = Form(...)):
         if not db.execute("DELETE FROM editorial_news WHERE id=?", (news_id,)).rowcount:
             raise HTTPException(404, "Noticia no encontrada")
     return RedirectResponse("/admin/news", status_code=303)
+

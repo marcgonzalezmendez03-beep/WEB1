@@ -317,7 +317,7 @@ def check_csrf(v):
 @router.get("/admin/relampagos/modificado",response_class=HTMLResponse)
 def modified(req:Request):
     guard(req)
-    return page(editor())
+    return page(editor(), section="tournaments")
 
 
 def editor():
@@ -348,7 +348,7 @@ def preview(t,links,raw,mode):
                 html+='<div class="admin-match"><strong>'+esc(m["a"] or "Pendiente")+' — '+esc(m["b"] or "Pendiente")+'</strong><span class="score">'+esc(score)+'</span><small>'+esc(m["time"].replace("T"," · "))+'</small></div>'
         html+='</article>'
     html+='<article><p>Se creará un torneo independiente en la base de datos. No se modificará ni eliminará ningún otro relámpago. Los reportes pendientes de los capitanes no se importan.</p><form method="post" action="/admin/relampagos/confirmar-copia"><input type="hidden" name="csrf" value="'+csrf()+'"><input type="hidden" name="mode" value="'+esc(mode)+'"><textarea name="backup" hidden>'+esc(raw)+'</textarea><button>Confirmar y publicar relámpago</button></form></article>'
-    return page(html)
+    return page(html, section="tournaments")
 
 
 @router.post("/admin/relampagos/previsualizar")
@@ -430,4 +430,5 @@ async def confirm_backup(req:Request):
         return RedirectResponse(admin_tournament_url(t["id"]),303)
     except (ValueError,TypeError,KeyError,IndexError) as e:return fail("No se pudo publicar: "+str(e))
     finally:c.close()
+
 

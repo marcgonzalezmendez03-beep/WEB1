@@ -276,9 +276,9 @@ def crest_placeholder(tid,team):
 def team_label(t,name):
     if not name: return esc("Pendiente")
     cid=t.get("_ea_links",{}).get(name)
-    if not cid: return esc(name)+' <span style="color:#e8c479;font-size:11px">EA pendiente · ELO sin verificar</span>'
+    if not cid: return esc(name)+' <span style="color:#81510b;font-size:11px">EA pendiente · ELO sin verificar</span>'
     rating=t.get("elo",{}).get(name)
-    return crest_placeholder(t["id"],name)+esc(name)+' <span title="Club vinculado a EA · ID '+esc(cid)+'" style="color:#75d99b;font-size:11px">✓ EA · ID '+esc(cid)+'</span>'+(' <span style="color:#e8c479;font-size:11px" title="Valoración EA al generar el torneo">ELO '+esc(rating)+'</span>' if rating is not None else ' <span style="color:#e8c479;font-size:11px">ELO sin verificar al crear</span>')
+    return crest_placeholder(t["id"],name)+esc(name)+' <span title="Club vinculado a EA · ID '+esc(cid)+'" style="color:#17633b;font-size:11px">✓ EA · ID '+esc(cid)+'</span>'+(' <span style="color:#81510b;font-size:11px" title="Valoración EA al generar el torneo">ELO '+esc(rating)+'</span>' if rating is not None else ' <span style="color:#81510b;font-size:11px">ELO sin verificar al crear</span>')
 
 def result_version(m):
     # Prevent a stale admin form from silently overwriting a newer correction.
@@ -457,9 +457,9 @@ async def update_match_schedule(req:Request):
 @router.get("/admin/relampagos",response_class=HTMLResponse)
 def admin_tournaments(req:Request,focus:str="",sync:str="",torneo:str="",notice:str=""):
     guard(req)
-    parts=[report_styles()+'<p><a href="/admin">← Panel de control</a></p><h1>Relámpagos</h1><p>Organización y resultados · Clubes Pro</p><article><h2>Nuevo torneo</h2><p>Pega nombres o una lista de WhatsApp. Primero se guarda la lista de equipos. Después puedes buscar sus IDs y verificar el ELO sin perder el borrador. Si hay dudas, escribe Nombre | EA ID: 123. Los equipos sin ELO verificado se colocan al final en el orden de la lista, sin inventar una valoración. Si EA no encuentra un club o su ID está duplicado, se crea igualmente y queda pendiente de vincular desde Verificación de equipos EA. Los relámpagos se guardan como borradores privados. Al confirmar, se vuelve a consultar el ELO EA de todos los equipos y se crea la distribución definitiva de todo el lote. Se descartan los teléfonos. Elige la categoría y escribe el nombre que quieras. Si creas varios torneos a la vez se numerarán. Cada equipo juega tres jornadas antes de las eliminatorias. En Grupos puedes crear un único relámpago de 8 a 128 equipos (número par), o dividir la lista en varios indicando los equipos por torneo. Grupos: semifinales y final de Champions y Europa League. Grupos Multi: pega toda la lista, se crean relámpagos independientes de 8 equipos por nivel de ELO. Grupos Doble: dos bloques independientes y dos campeones (4 a 128 equipos). Para 4 o 6 equipos elige Grupos Doble o Champions.</p><form method="post" action="/admin/relampagos/create"><label>Categoría <select name="tier" onchange="this.form.elements.name.value=\'RELÁMPAGO \'+this.value.toUpperCase()"><option>Gold</option><option>Silver</option><option>Bronze</option></select></label><label>Nombre <input name="name" value="RELÁMPAGO GOLD" maxlength="100" required></label>'+creation_date_field()+'<label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label><label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required style="width:80px"></label><label>Margen <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label><label>Formato <select name="format"><option value="groups" selected>Relámpago de Grupos</option><option value="groups_double">Relámpago de Grupos Doble</option><option value="groups_multi">Relámpagos de Grupos Multi</option><option value="1">Champions League</option><option value="2">Champions + Europa League</option><option value="3">Champions + Europa + Conference</option></select></label><label>Equipos por torneo <input type="number" name="group_size" min="4" max="128" step="2" placeholder="Toda la lista" style="width:145px"></label><p style="width:100%;margin:0">Déjalo vacío para crear un solo torneo. Escribe 4, 8, 12, 16… según modalidad para dividir la lista por ELO.</p><textarea name="raw" maxlength="50000" style="width:100%;min-height:180px" placeholder="Pega aquí el mensaje con los equipos…" required></textarea><p id="import-info" aria-live="polite" style="width:100%;color:#e8c479"></p><input type="hidden" name="save_first" value="1"><button>Generar borrador</button></form></article>']
+    parts=[report_styles()+'<p><a href="/admin">← Panel de control</a></p><h1>Relámpagos</h1><p>Organización y resultados · Clubes Pro</p><article><h2>Nuevo torneo</h2><p>Pega nombres o una lista de WhatsApp. Primero se guarda la lista de equipos. Después puedes buscar sus IDs y verificar el ELO sin perder el borrador. Si hay dudas, escribe Nombre | EA ID: 123. Los equipos sin ELO verificado se colocan al final en el orden de la lista, sin inventar una valoración. Si EA no encuentra un club o su ID está duplicado, se crea igualmente y queda pendiente de vincular desde Verificación de equipos EA. Los relámpagos se guardan como borradores privados. Al confirmar, se vuelve a consultar el ELO EA de todos los equipos y se crea la distribución definitiva de todo el lote. Se descartan los teléfonos. Elige la categoría y escribe el nombre que quieras. Si creas varios torneos a la vez se numerarán. Cada equipo juega tres jornadas antes de las eliminatorias. En Grupos puedes crear un único relámpago de 8 a 128 equipos (número par), o dividir la lista en varios indicando los equipos por torneo. Grupos: semifinales y final de Champions y Europa League. Grupos Multi: pega toda la lista, se crean relámpagos independientes de 8 equipos por nivel de ELO. Grupos Doble: dos bloques independientes y dos campeones (4 a 128 equipos). Para 4 o 6 equipos elige Grupos Doble o Champions.</p><form method="post" action="/admin/relampagos/create"><label>Categoría <select name="tier" onchange="this.form.elements.name.value=\'RELÁMPAGO \'+this.value.toUpperCase()"><option>Gold</option><option>Silver</option><option>Bronze</option></select></label><label>Nombre <input name="name" value="RELÁMPAGO GOLD" maxlength="100" required></label>'+creation_date_field()+'<label>Inicio <input type="time" name="start" value="22:20" required></label><label>Cierre <input type="time" name="close" value="19:00" required></label><label>Minutos por jornada <input type="number" name="interval" min="10" max="120" value="20" required style="width:80px"></label><label>Margen <select name="margin"><option value="7">±7 min</option><option value="10">±10 min</option></select></label><label>Formato <select name="format"><option value="groups" selected>Relámpago de Grupos</option><option value="groups_double">Relámpago de Grupos Doble</option><option value="groups_multi">Relámpagos de Grupos Multi</option><option value="1">Champions League</option><option value="2">Champions + Europa League</option><option value="3">Champions + Europa + Conference</option></select></label><label>Equipos por torneo <input type="number" name="group_size" min="4" max="128" step="2" placeholder="Toda la lista" style="width:145px"></label><p style="width:100%;margin:0">Déjalo vacío para crear un solo torneo. Escribe 4, 8, 12, 16… según modalidad para dividir la lista por ELO.</p><textarea name="raw" maxlength="50000" style="width:100%;min-height:180px" placeholder="Pega aquí el mensaje con los equipos…" required></textarea><p id="import-info" aria-live="polite" style="width:100%;color:#1949bc"></p><input type="hidden" name="save_first" value="1"><button>Generar borrador</button></form></article>']
     if notice:parts.append('<p role="alert" class="lt-sync-notice">'+esc(notice)+'</p>')
-    parts.append('<article><h2>Crear relámpago modificado</h2><p>Importa una foto de copia o pega las jornadas exactas sin sorteo.</p><a href="/admin/relampagos/modificado" style="display:inline-block;background:#e7c780;color:#17130a;border-radius:30px;padding:12px 20px;font-weight:750">Crear relámpago modificado</a></article>')
+    parts.append('<article><h2>Crear relámpago modificado</h2><p>Importa una foto de copia o pega las jornadas exactas sin sorteo.</p><a href="/admin/relampagos/modificado" class="admin-button">Crear relámpago modificado</a></article>')
     from captains import db as links_db
     c=links_db()
     try:
@@ -469,11 +469,11 @@ def admin_tournaments(req:Request,focus:str="",sync:str="",torneo:str="",notice:
         t["_ea_links"]={row[1]:row[2] for row in all_links if row[0]==t["id"]}
         parts.append('<details class="admin-fold"'+(' open' if torneo==t['id'] or focus.startswith('fixture-'+t['id']+'-') else '')+'><summary><div><strong>'+esc(t["name"])+'</strong><small>'+esc(t["date"])+' · '+str(len(t["teams"]))+' equipos · '+('BORRADOR · ' if t.get("draft") else '')+str(len(t["teams"])-len(t["_ea_links"]))+' EA pendientes</small></div></summary><div class="admin-fold-body">')
         parts.append('<form method="post" action="/admin/relampagos/delete" onsubmit="return confirm(\'¿Eliminar definitivamente este relámpago y sus resultados?\')"><input type="hidden" name="id" value="'+esc(t["id"])+'"><button style="color:#ff7777">Eliminar relámpago</button></form>')
-        parts.append('<div class="admin-tools" style="margin:15px 0"><a style="display:inline-block;background:#e7c780;color:#17130a;border-radius:30px;padding:12px 20px;font-weight:750" href="/admin/relampagos/'+esc(t["id"])+'/copia.png">Generar foto</a><a href="/admin/relampagos/'+esc(t["id"])+'/copia.json">Descargar copia JSON</a></div><p class="admin-note">Guarda el PNG original para recuperar este torneo si se elimina.</p>')
+        parts.append('<div class="admin-tools" style="margin:15px 0"><a class="admin-button" href="/admin/relampagos/'+esc(t["id"])+'/copia.png">Generar foto</a><a href="/admin/relampagos/'+esc(t["id"])+'/copia.json">Descargar copia JSON</a></div><p class="admin-note">Guarda el PNG original para recuperar este torneo si se elimina.</p>')
         parts.append(tournament_settings(t))
         if t.get("draft"):
             parts.append('<form method="post" action="/admin/relampagos/lookup-draft" class="lt-draft-lookup"'+(' data-auto="1"' if t.get("lookup_pending") and torneo==t["id"] else '')+'>'+fields_html({"id":t["id"],"csrf":signature("lookup-draft:"+t["id"])})+'<button>Buscar IDs y ELO automáticamente</button><small>La lista ya está guardada. Puedes corregir los clubes manualmente aunque EA no responda.</small></form>')
-            parts.append('<p style="color:#e8c479">Borrador privado · distribución provisional. El botón confirma todos los relámpagos de este lote por ELO, una vez vinculados todos los equipos.</p><form method="post" action="/admin/relampagos/confirm" onsubmit="return confirm(\'¿Verificar el ELO y publicar todos los relámpagos de este lote?\')">'+fields_html({"id":t["id"],"csrf":signature("confirm-draft:"+t["id"])})+'<button>Verificar ELO y confirmar relámpago</button></form>')
+            parts.append('<p style="color:#1949bc">Borrador privado · distribución provisional. El botón confirma todos los relámpagos de este lote por ELO, una vez vinculados todos los equipos.</p><form method="post" action="/admin/relampagos/confirm" onsubmit="return confirm(\'¿Verificar el ELO y publicar todos los relámpagos de este lote?\')">'+fields_html({"id":t["id"],"csrf":signature("confirm-draft:"+t["id"])})+'<button>Verificar ELO y confirmar relámpago</button></form>')
         if "draft" not in t and t.get("batch") and "elo" in t and "league" in t and not t.get("cups") and not any(m["score"] is not None for m in all_matches(t)):
             parts.append('<form method="post" action="/admin/relampagos/prepare" onsubmit="return confirm(\'¿Volver a preparar este lote? Se ocultará hasta que lo confirmes.\')">'+fields_html({"id":t["id"],"csrf":signature("prepare-draft:"+t["id"])})+'<button>Preparar y verificar ELO antes de publicar</button></form>')
         if not t.get("draft") and "league" in t and not t.get("cups") and not any(m["score"] is not None for m in all_matches(t)):
@@ -501,7 +501,7 @@ def admin_tournaments(req:Request,focus:str="",sync:str="",torneo:str="",notice:
             parts.append('<div class="lt-admin-groups'+(' single' if len(sections)==1 else '')+'">')
             for label,members in sections:
                 parts.append('<section style="min-width:0;border:1px solid #554b35;border-radius:14px;padding:12px;background:rgba(15,24,39,.65)">')
-                if label: parts.append('<h3 style="padding:16px;background:#18263b;border-left:4px solid #e8c479;border-radius:10px;color:#e8c479">GRUPO '+label+' · '+str(len(members))+' equipos</h3>')
+                if label: parts.append('<h3 style="padding:16px;background:#e5edff;border-left:4px solid #214dd1;border-radius:4px;color:#102b71">GRUPO '+label+' · '+str(len(members))+' equipos</h3>')
                 for r,day in enumerate(t["league"]):
                     indexed=[(i,m) for i,m in enumerate(day) if m["a"] in members and m["b"] in members]
                     parts.append('<details class="admin-fold" open><summary><strong>Jornada '+str(r+1)+'</strong><span class="admin-count">'+str(sum(m["score"] is not None for i,m in indexed))+'/'+str(len(indexed))+'</span></summary><div class="admin-fold-body">')
@@ -520,7 +520,7 @@ def admin_tournaments(req:Request,focus:str="",sync:str="",torneo:str="",notice:
             cups=t["cups"]
             if not cups and t.get("groups"):
                 for plan in group_plan(t):
-                    parts.append('<section style="margin-top:20px;padding:18px;border:1px solid #ad8c4d;border-radius:14px"><h3>'+esc(plan["name"])+'</h3><h4>'+("SEMIFINALES" if len(plan["pairs"])==2 else "FINAL")+'</h4><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">'+''.join('<div class="admin-match">'+esc(slot_label(a))+' — '+esc(slot_label(b))+'</div>' for a,b in plan["pairs"])+'</div>'+('<h4>FINAL</h4><div class="admin-match">Ganador semifinal 1 — Ganador semifinal 2</div>' if len(plan["pairs"])==2 else '')+'<p>Clasificación automática al completar las jornadas.</p></section>')
+                    parts.append('<section style="margin-top:20px;padding:18px;border:1px solid #c5d3eb;border-radius:4px"><h3>'+esc(plan["name"])+'</h3><h4>'+("SEMIFINALES" if len(plan["pairs"])==2 else "FINAL")+'</h4><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">'+''.join('<div class="admin-match">'+esc(slot_label(a))+' — '+esc(slot_label(b))+'</div>' for a,b in plan["pairs"])+'</div>'+('<h4>FINAL</h4><div class="admin-match">Ganador semifinal 1 — Ganador semifinal 2</div>' if len(plan["pairs"])==2 else '')+'<p>Clasificación automática al completar las jornadas.</p></section>')
             elif not cups:parts.append('<p>Las eliminatorias se generarán al completar todos los partidos de liga.</p>')
         else: cups=[dict(name="Eliminatoria",rounds=t["rounds"])]
         if t.get("qualification_pending"):
@@ -552,7 +552,7 @@ def admin_tournaments(req:Request,focus:str="",sync:str="",torneo:str="",notice:
         .finally(()=>{button.disabled=false});
     })();
     </script>""")
-    return page("".join(parts))
+    return page("".join(parts), section="tournaments")
 
 async def form(req):
     guard(req)
@@ -565,7 +565,7 @@ def fail(message,tid="",team="",focus=""):
     back=admin_tournament_url(tid,focus) if tid else "/admin/relampagos"
     if team:
         back="/admin/relampagos/verify?"+urlencode({"id":tid,"team":team,"focus":focus})
-    response=page('<article><h1>Revisa los datos</h1><p role="alert">'+esc(message)+'</p><p>No se han descartado los borradores guardados.</p><a href="'+esc(back)+'">Volver y corregir</a><p><button type="button" onclick="history.back()">Volver al formulario anterior</button></p></article>')
+    response=page('<article><h1>Revisa los datos</h1><p role="alert">'+esc(message)+'</p><p>No se han descartado los borradores guardados.</p><a href="'+esc(back)+'">Volver y corregir</a><p><button type="button" onclick="history.back()">Volver al formulario anterior</button></p></article>', section='tournaments')
     response.status_code=400
     return response
 
@@ -934,7 +934,7 @@ def result_history(req:Request,id:str,cup:int,round:int,match:int):
         prior=json.loads(raw);score=prior.get("score")
         out+='<article><small>'+esc(timestamp)+' · '+esc(reason)+'</small><h3>'+esc(prior.get("a") or "Pendiente")+' · '+esc(" : ".join(map(str,score)) if score is not None else "VS")+' · '+esc(prior.get("b") or "Pendiente")+'</h3><p>Origen: '+esc(prior.get("source") or "Sin confirmar")+' · EA: '+esc(prior.get("ea_match_id") or "—")+'</p></article>'
     if not rows:out+='<p>No hay modificaciones registradas para este partido.</p>'
-    return page(out)
+    return page(out, section="tournaments")
 
 @router.post("/admin/relampagos/result")
 async def record_result(req:Request):
@@ -1039,7 +1039,7 @@ def verify_team(req:Request,id:str,team:str,q:str="",focus:str=""):
     try:
         results=search_expanded(q)
     except Exception:
-        return page(out+'<p>EA no disponible. Inténtalo de nuevo.</p>')
+        return page(out+'<p>EA no disponible. Inténtalo de nuevo.</p>', section='tournaments')
     if not results: out+='<p>No se encontraron clubes en EA. Prueba el nombre de juego con otra escritura o pega el ID de EA exacto.</p>'
     if results:
         out+='<article><form method="post" action="/admin/relampagos/verify">'+fields_html({"id":id,"team":team,"q":q,"focus":focus})+'<label style="flex:1;min-width:0">Club EA encontrado <select name="cid" required style="width:100%"><option value="">Selecciona el club correcto</option>'
@@ -1047,7 +1047,7 @@ def verify_team(req:Request,id:str,team:str,q:str="",focus:str=""):
             out+='<option value="'+esc(cid)+'">'+esc(name)+' · ID '+esc(cid)+'</option>'
         out+='</select></label><button>Vincular club seleccionado</button></form></article>'
     out+='<p>Si conoces el ID exacto, búscalo en el campo anterior para verificarlo directamente con EA.</p>'
-    return page(out)
+    return page(out, section="tournaments")
 
 @router.post("/admin/relampagos/verify")
 async def verify_team_save(req:Request):
@@ -1134,5 +1134,6 @@ async def convert_groups(req:Request):
 
 # Register the backup and custom schedule routes on the existing router.
 import lightning_recovery  # noqa: E402,F401
+
 
 

@@ -129,9 +129,8 @@ def crest_candidates(row):
     if not isinstance(row,dict):return []
     kit=row.get("customKit") if isinstance(row.get("customKit"),dict) else {}
     team=row.get("teamId");custom=kit.get("crestAssetId")
-    ids=[custom,team] if str(kit.get("selectedKitType"))=="1" else [team,custom]
     valid=[]
-    for value in [row.get("TEAM"),*ids]:
+    for value in ([custom,team,row.get("TEAM")] if str(kit.get("selectedKitType"))=="1" else [team,row.get("TEAM"),custom]):
         value=str(value or "")
         if re.fullmatch(r"[0-9]{1,12}",value) and int(value)>0 and value not in valid:valid.append(value)
     return [CREST_CDN+v+".png" for v in valid]
@@ -150,11 +149,11 @@ def cached_crests(ids):
             try:
                 raw=ea("clubs/info",{"clubIds":cid})
                 if isinstance(raw,dict):
-                    row=raw.get(cid,{})
+                    row=raw.get(cid,raw if str(raw.get("clubId") or raw.get("id") or "")==cid else {})
                 elif isinstance(raw,list):
-                    row=next((x for x in raw if isinstance(x,dict) and str(x.get("clubId"))==cid),{})
+                    row=next((x for x in raw if isinstance(x,dict) and str(x.get("clubId") or x.get("id") or "")==cid),{})
                 else:row={}
-                if isinstance(row,dict) and str(row.get("clubId",cid))==cid:
+                if isinstance(row,dict) and str(row.get("clubId") or row.get("id") or cid)==cid:
                     return crest_candidates(row)
             except Exception:
                 pass
@@ -165,6 +164,82 @@ def cached_crests(ids):
                     if urls:_CREST_CACHE[cid]=(now+900,urls)
                     else:_CREST_CACHE[cid]=(now+60,_CREST_CACHE.get(cid,(0,[]))[1])
         return {cid:_CREST_CACHE.get(cid,(0,[]))[1] for cid in ids}
+
+
+def captain_crest_markup(cid):
+    """The preview is loaded on demand, without holding up the approvals page."""
+    if not cid or not re.fullmatch(r"[0-9]{1,15}",str(cid)):
+        return '<span class="captain-crest"><span>Sin club</span></span>'
+    return '<span class="captain-crest" data-captain-crest="'+esc(cid)+'"><span>Escudo EA</span></span>'
+
+
+def captain_crest_ui():
+    return """<style>
+    .captain-crest{display:inline-grid;place-items:center;vertical-align:middle;flex:0 0 64px;width:64px;height:64px;border:1px solid #8798b644;background:#fff;border-radius:4px;padding:5px;text-align:center;color:#526480;font-size:10px;font-weight:650;line-height:1.2}
+    .captain-crest img{width:100%;height:100%;object-fit:contain;display:block}
+    .captain-club-preview{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 0}
+    .captain-club-preview strong{display:block;overflow-wrap:anywhere}
+    .captain-club-preview button{margin-left:auto}
+    .captain-crest[data-state=unavailable]{background:#edf1fa}
+    </style><script>
+    (function(){
+      const slots=Array.from(document.querySelectorAll('[data-captain-crest]'));
+      if(!slots.length)return;
+      const queue=new Set(), loaded=new Map();
+      let running=false,timer=null;
+      function unavailable(slot){slot.dataset.state='unavailable';slot.replaceChildren(document.createTextNode('Escudo no disponible'));}
+      function show(slot,url){
+        if(!url){unavailable(slot);return;}
+        const img=document.createElement('img');img.alt='Escudo del club en EA SPORTS FC';img.decoding='async';
+        img.addEventListener('error',()=>unavailable(slot),{once:true});
+        img.addEventListener('load',()=>{slot.dataset.state='loaded';slot.replaceChildren(img);},{once:true});
+        img.src=url;
+      }
+      async function flush(){
+        if(running)return;running=true;
+        while(queue.size){
+          const ids=Array.from(queue).slice(0,8);ids.forEach(id=>queue.delete(id));
+          let data={};
+          try{
+            const r=await fetch('/api/captains/club-crests?ids='+encodeURIComponent(ids.join(',')),{cache:'no-store',credentials:'same-origin'});
+            if(r.ok)data=(await r.json()).crests||{};
+          }catch{}
+          for(const id of ids){
+            // Do not substitute another kit if the active crest is not available.
+            const url=typeof data[id]==='string'?data[id]:'';
+            loaded.set(id,url);
+            slots.filter(slot=>slot.dataset.captainCrest===id).forEach(slot=>show(slot,url));
+          }
+        }
+        running=false;
+      }
+      function enqueue(slot){
+        const id=slot.dataset.captainCrest;
+        if(loaded.has(id)){show(slot,loaded.get(id));return;}
+        queue.add(id);
+        clearTimeout(timer);timer=setTimeout(flush,60);
+      }
+      if('IntersectionObserver' in window){
+        const observer=new IntersectionObserver(entries=>entries.forEach(entry=>{
+          if(entry.isIntersecting){observer.unobserve(entry.target);enqueue(entry.target);}
+        }),{rootMargin:'150px'});
+        slots.forEach(slot=>observer.observe(slot));
+      }else slots.forEach(enqueue);
+    })();
+    </script>"""
+
+
+@router.get("/api/captains/club-crests")
+def captain_club_crests(req:Request, ids:str=""):
+    """Read-only EA metadata, restricted to existing authenticated accounts."""
+    if not authorized(req):
+        user(req)
+    requested=list(dict.fromkeys(ids.split(",")))
+    if not 1<=len(requested)<=8 or any(not re.fullmatch(r"[0-9]{1,15}",cid) or not int(cid) for cid in requested):
+        raise HTTPException(400,"IDs de club EA no válidos")
+    crests=cached_crests(requested)
+    return JSONResponse({"crests":{cid:urls[0] if urls else None for cid,urls in crests.items()}},
+                        headers={"Cache-Control":"no-store"})
 
 
 def tournament_crests(links):
@@ -224,14 +299,14 @@ def profile(req:Request,q:str=""):
         link=c.execute("SELECT * FROM captain_links WHERE username=?",(u,)).fetchone()
         assigned=c.execute("SELECT * FROM tournament_links WHERE club_id=?",(link["club_id"],)).fetchall() if link and link["approved"] else []
     s='<h1>Mi centro de competición</h1><p>Capitán · '+esc(u)+' · <a href="/logout">Cerrar sesión</a></p><article><h2>Vincular equipo de EA SPORTS</h2>'
-    if link:s+='<p>'+esc(link["club_name"])+' · ID '+esc(link["club_id"])+' · '+("Aprobado" if link["approved"] else "Pendiente de aprobación")+'</p>'
+    if link:s+='<div class="captain-club-preview">'+captain_crest_markup(link["club_id"])+'<div><strong>'+esc(link["club_name"])+'</strong><small>EA ID '+esc(link["club_id"])+' · '+("Aprobado" if link["approved"] else "Pendiente de aprobación")+'</small></div></div>'
     if not link or not link["approved"]:
         s+='<form method="get" action="/perfil"><input name="q" placeholder="Nombre o ID de club EA" maxlength="250" required value="'+esc(q)+'"><button>Buscar club</button></form>'
         if q.strip():
             try:
                 results=search_expanded(q[:250])
                 for cid,name in results:
-                    s+='<form method="post" action="/perfil/vincular">'+hidden(u)+'<input type="hidden" name="id" value="'+esc(cid)+'"><input type="hidden" name="q" value="'+esc(q[:250])+'"><strong>'+esc(name)+' · '+esc(cid)+'</strong><button>Solicitar vinculación</button></form>'
+                    s+='<form class="captain-club-preview" method="post" action="/perfil/vincular">'+hidden(u)+'<input type="hidden" name="id" value="'+esc(cid)+'"><input type="hidden" name="q" value="'+esc(q[:250])+'">'+captain_crest_markup(cid)+'<div><strong>'+esc(name)+'</strong><small>EA ID '+esc(cid)+'</small></div><button>Solicitar vinculación</button></form>'
                 if not results:s+='<p>No se encontraron clubes.</p>'
             except Exception as exc:
                 import logging
@@ -249,7 +324,7 @@ def profile(req:Request,q:str=""):
                     if m["a"] in teams or m["b"] in teams:
                         url=f'/relampagos/partido/{t["id"]}/{ci}/{r}/{i}'
                         s+='<p><a href="'+esc(url)+'">'+esc(m["a"])+" — "+esc(m["b"])+'</a> · '+esc(m["time"])+' · '+esc(m["score"] if m["score"] is not None else "Pendiente")+'</p>'
-    return page(s+'</article>')
+    return page(s+'</article>'+captain_crest_ui())
 @router.post("/perfil/vincular")
 async def link(req:Request):
     u=user(req);f=await form(req,u)
@@ -268,12 +343,26 @@ def admin(req:Request):
     with closing(db()) as c:
         rows=c.execute("SELECT users.username,club_id,club_name,approved FROM users LEFT JOIN captain_links USING(username) ORDER BY users.username").fetchall()
         links=c.execute("SELECT * FROM tournament_links").fetchall()
-    s='<p><a href="/admin">← Control Center</a></p><h1>Usuarios y verificaciones</h1><div class="admin-actions"><article><h2>'+str(len(rows))+'</h2>Usuarios</article><article><h2>'+str(sum(x["approved"]==1 for x in rows))+'</h2>Clubes aprobados</article></div><article><h2>Crear cuenta</h2><form method="post" action="/admin/capitanes/account">'+hidden("admin")+'<input name="username" required placeholder="Usuario"><input name="password" type="password" minlength="12" required placeholder="Contraseña"><button>Crear</button></form></article>'
-    for x in rows:
-        s+='<details class="admin-fold"><summary><strong>'+esc(x["username"])+'</strong><small>'+esc(x["club_name"] or "Sin club")+' · '+("Aprobado" if x["approved"] else "Pendiente")+'</small></summary><div class="admin-fold-body">'
+    pending=[x for x in rows if x["club_id"] and not x["approved"]]
+    approved=[x for x in rows if x["approved"]]
+    unlinked=[x for x in rows if not x["club_id"]]
+    s='<div class="admin-intro"><div><h1>Usuarios y clubes</h1><p>Revisa las solicitudes de capitán y las vinculaciones con EA SPORTS FC.</p></div></div>'
+    s+='<div class="admin-kpis"><div class="admin-kpi"><span>USUARIOS</span><strong>'+str(len(rows))+'</strong></div><div class="admin-kpi"><span>SOLICITUDES PENDIENTES</span><strong>'+str(len(pending))+'</strong></div><div class="admin-kpi"><span>CLUBES APROBADOS</span><strong>'+str(len(approved))+'</strong></div><div class="admin-kpi"><span>SIN VINCULAR</span><strong>'+str(len(unlinked))+'</strong></div></div>'
+    s+='<section id="solicitudes" style="scroll-margin-top:85px"><div class="admin-box-title"><h2>Solicitudes de capitán</h2><span class="admin-count">'+str(len(pending))+' pendientes</span></div>'
+    def captain_row(x, state, label):
+        result='<div class="captain-row">'+captain_crest_markup(x["club_id"])+'<div class="captain-identity"><strong>'+esc(x["club_name"] or "Sin club vinculado")+'</strong><small>Usuario: '+esc(x["username"])+(' · EA ID '+esc(x["club_id"]) if x["club_id"] else '')+'</small></div><span class="captain-state '+state+'">'+label+'</span>'
         if x["club_id"]:
-            s+='<form method="post" action="/admin/capitanes/approval">'+hidden("admin")+'<input type="hidden" name="username" value="'+esc(x["username"])+'"><button name="approved" value="'+("0" if x["approved"] else "1")+'">'+("Revocar" if x["approved"] else "Aprobar club")+'</button></form>'
-        s+='</div></details>'
+            result+='<form method="post" action="/admin/capitanes/approval">'+hidden("admin")+'<input type="hidden" name="username" value="'+esc(x["username"])+'"><button name="approved" value="'+("0" if x["approved"] else "1")+'">'+("Revocar" if x["approved"] else "Aprobar club")+'</button></form>'
+        return result+'</div>'
+    for x in pending:s+=captain_row(x,"pending","Pendiente")
+    if not pending:s+='<div class="admin-box"><p>No hay solicitudes de capitán pendientes.</p></div>'
+    s+='</section><details class="admin-fold"><summary><strong>Clubes aprobados</strong><span class="admin-count">'+str(len(approved))+'</span></summary><div class="admin-fold-body">'
+    for x in approved:s+=captain_row(x,"approved","Aprobado")
+    if not approved:s+='<p>No hay clubes aprobados.</p>'
+    s+='</div></details><details class="admin-fold"><summary><strong>Usuarios sin club</strong><span class="admin-count">'+str(len(unlinked))+'</span></summary><div class="admin-fold-body">'
+    for x in unlinked:s+=captain_row(x,"","Sin vincular")
+    if not unlinked:s+='<p>No hay usuarios sin club.</p>'
+    s+='</div></details><article><h2>Crear cuenta</h2><form method="post" action="/admin/capitanes/account">'+hidden("admin")+'<input name="username" required placeholder="Usuario" aria-label="Usuario"><input name="password" type="password" minlength="12" required placeholder="Contraseña" aria-label="Contraseña"><button>Crear</button></form></article>'
     s+='<article><h2>Asignar clubes a torneos</h2>'
     for t in get_all():
         s+='<details class="admin-fold"><summary>'+esc(t["name"])+'</summary><div class="admin-fold-body">'
@@ -281,7 +370,7 @@ def admin(req:Request):
             current=next((x["club_id"] for x in links if x["tournament"]==t["id"] and x["team"]==team),"")
             s+='<form method="post" action="/admin/capitanes/assign">'+hidden("admin")+'<input type="hidden" name="tournament" value="'+esc(t["id"])+'"><input type="hidden" name="team" value="'+esc(team)+'"><strong>'+esc(team)+'</strong><select name="club_id"><option value="">Sin asignar</option>'+''.join('<option value="'+esc(x["club_id"])+'"'+(' selected' if x["club_id"]==current else '')+'>'+esc(x["club_name"])+'</option>' for x in rows if x["approved"])+'</select><button>Guardar</button></form>'
         s+='</div></details>'
-    return page(s+'</article><p><a href="/admin/relampagos">Gestionar resultados e incidencias →</a></p>')
+    return page(s+'</article><p><a href="/admin/relampagos">Gestionar resultados e incidencias →</a></p>'+captain_crest_ui(), section='captains')
 @router.post("/admin/capitanes/account")
 async def account(req:Request):
     guard(req);f=await form(req,"admin");u=f.get("username","").lower().strip();p=f.get("password","")
@@ -799,4 +888,5 @@ async def reset_match(req:Request,tid:str,cup:int,r:int,i:int):
     if "application/json" in req.headers.get("accept",""):
         return JSONResponse({"status":status,"message":SYNC_MESSAGES[status]},headers={"Cache-Control":"no-store"})
     return RedirectResponse(admin_fixture_url(tid,cup,r,i,status) if f.get("panel") else f"/relampagos/partido/{tid}/{cup}/{r}/{i}?sync={status}#reportes",303)
+
 
