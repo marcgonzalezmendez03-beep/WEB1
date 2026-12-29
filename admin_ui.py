@@ -9,6 +9,9 @@ NAV = (
     ("captains", "/admin/capitanes", "Usuarios y clubes"),
     ("roster", "/admin/roster", "Plantilla"),
     ("news", "/admin/news", "Noticias"),
+    ("media", "/?admin_view=media", "Media Hub"),
+    ("season", "/?admin_view=season", "Season Reveal"),
+    ("overlays", "/?admin_view=overlays", "Stream Overlays"),
 )
 
 CSS = """
