@@ -521,7 +521,7 @@ def public_portrait(key:str):
 def roster_guard(req):
     guard(req)
     origin=req.headers.get("origin")
-    if origin and origin not in {"https://losintocablesfc.pages.dev","https://los-intocables.onrender.com"}:
+    if origin and origin not in {"https://losintocablesfc.pages.dev","https://los-intocables.onrender.com","https://p01--los-intocables-fc--rms4yk6fyczc.code.run"}:
         raise HTTPException(403,"Origen no autorizado")
 
 def roster_options(selected=""):
