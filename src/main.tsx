@@ -11,11 +11,12 @@ import clubCrest256 from '../escudo-256.png';
 import {portraitUrl,loadPortraits,paintPortrait} from './playerPortraits';
 import {MediaStudio,ClipEditor} from './MediaStudio';
 import {formationNames,formationRows,type Formation} from './formations';
-import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { SeasonReveal } from './SeasonReveal';
 import { BroadcastStudio } from './BroadcastStudio';
+const Studio3D=lazy(()=>import('./Studio3D').then(m=>({default:m.Studio3D})));
 
 type Page = 'rendimiento' | 'overlays' | 'relampagos' | 'historial' | 'media' | 'season' | 'broadcast' | 'videos' | 'inicio' | 'competiciones' | 'partidos' | 'plantilla' | 'clasificaciones' | 'alineacion';
 type StandingsRow = {position?:string|number;team?:string;played?:string|number;won?:string|number;drawn?:string|number;lost?:string|number;gf?:string|number;ga?:string|number;gd?:string|number;points?:string|number};
@@ -394,11 +395,12 @@ function LiveControlRoom({output=false}:{output?:boolean}){
 }
 
 function MediaHub({players,competitions}:{players:string[][];competitions:import('react').ComponentProps<typeof BroadcastStudio>['competitions']}){
- const [tab,setTab]=useState('clips');
- const tabs=[['clips','01','Clip Studio','Edición de vídeo y detección de goles'],['broadcast','02','Broadcast','Previas y alineaciones animadas'],['season','03','Season Reveal','Presentación oficial de plantilla'],['graphics','04','Media Studio','Diseños para redes sociales'],['twitch','05','Twitch','Archivo de directos'],['live','06','Live Control Room','Realización OBS']];
- return <section><div style={{background:'linear-gradient(125deg,#101117,#30261b)',border:'1px solid #d4ad6555',borderRadius:18,padding:24,marginBottom:20}}><div style={{color:'#d4ad65',letterSpacing:4,fontSize:12}}>LOS INTOCABLES FC / CREATIVE DEPARTMENT</div><h2 style={{fontSize:'clamp(28px,5vw,52px)',margin:'12px 0'}}>MEDIA HUB</h2><p>Producción audiovisual y comunicación oficial del club.</p><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(150px,1fr))',gap:10}}>{tabs.map(([id,n,title,desc])=><button key={id} onClick={()=>setTab(id)} style={{textAlign:'left',padding:14,borderRadius:10,border:'1px solid '+(tab===id?'#d4ad65':'#ffffff22'),background:tab===id?'#d4ad6522':'#101117',color:'white'}}><small style={{color:'#d4ad65'}}>{n}</small><strong style={{display:'block',margin:'8px 0'}}>{title}</strong><small>{desc}</small></button>)}</div></div>{tabs.map(([id])=><div key={id} hidden={tab!==id}>{id==='clips'?<ClipEditor/>:id==='broadcast'?<BroadcastStudio players={players} competitions={competitions}/>:id==='season'?<SeasonReveal players={players}/>:id==='graphics'?<MediaStudio players={players}/>:id==='live'?<LiveControlRoom/>:<VideosClips/>}</div>)}</section>
+ const [tab,setTab]=useState(new URLSearchParams(location.search).get('studio')==='3d'?'studio3d':'clips');
+ const [studioOpened,setStudioOpened]=useState(tab==='studio3d');
+ const compact=tab==='studio3d';
+ const tabs=[['studio3d','Nuevo','Estudio 3D','Equipaciones y vídeos 4K'],['clips','01','Clip Studio','Edición de vídeo y detección de goles'],['broadcast','02','Broadcast','Previas y alineaciones animadas'],['season','03','Season Reveal','Presentación oficial de plantilla'],['graphics','04','Media Studio','Diseños para redes sociales'],['twitch','05','Twitch','Archivo de directos'],['live','06','Live Control Room','Realización OBS']];
+ return <section><div style={{background:'linear-gradient(125deg,#101117,#30261b)',border:'1px solid #d4ad6555',borderRadius:18,padding:compact?12:24,marginBottom:compact?8:20}}>{!compact&&<><div style={{color:'#d4ad65',letterSpacing:4,fontSize:12}}>LOS INTOCABLES FC / CREATIVE DEPARTMENT</div><h2 style={{fontSize:'clamp(28px,5vw,52px)',margin:'12px 0'}}>MEDIA HUB</h2><p>Producción audiovisual y comunicación oficial del club.</p></>}<div aria-label="Herramientas Media Hub" style={{display:'grid',gridTemplateColumns:compact?'repeat(auto-fit,minmax(104px,1fr))':'repeat(auto-fit,minmax(150px,1fr))',gap:compact?6:10}}>{tabs.map(([id,n,title,desc])=><button type="button" key={id} aria-pressed={tab===id} onClick={()=>{if(id==='studio3d')setStudioOpened(true);setTab(id)}} style={{textAlign:'left',padding:compact?10:14,borderRadius:10,border:'1px solid '+(tab===id?'#d4ad65':'#ffffff22'),background:tab===id?'#d4ad6522':'#101117',color:'white'}}>{!compact&&<small style={{color:'#d4ad65'}}>{n}</small>}<strong style={{display:'block',margin:compact?0:'8px 0'}}>{title}</strong>{!compact&&<small>{desc}</small>}</button>)}</div></div>{tabs.map(([id])=><div key={id} hidden={tab!==id}>{id==='studio3d'?(studioOpened?<Suspense fallback={<p role="status">Cargando estudio 3D…</p>}><Studio3D players={players} active={compact}/></Suspense>:null):id==='clips'?<ClipEditor/>:id==='broadcast'?<BroadcastStudio players={players} competitions={competitions}/>:id==='season'?<SeasonReveal players={players}/>:id==='graphics'?<MediaStudio players={players}/>:id==='live'?<LiveControlRoom/>:<VideosClips/>}</div>)}</section>
 }
-
 
 
 const clubDesign=`
@@ -476,7 +478,7 @@ function withAfjFinal(items:Competition[]):Competition[]{return [...items.filter
 function App(){
  const [players,setPlayers]=useState<string[][]>(initialPlayers);
  useEffect(()=>{fetch('/api/roster',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('Plantilla no disponible');return r.json()}).then(d=>{if(Array.isArray(d.players))setPlayers(d.players.map((p:string[])=>String(p[2])==='16'&&['CHOMIN','TXOMIN'].includes(String(p[0]).trim().toUpperCase())?['TXOM1N',...p.slice(1)]:p))}).catch(()=>{});},[]);
- const [page,setPage]=useState<Page>(new URLSearchParams(location.search).get('overlay')==='lineup'?'overlays':'inicio');
+ const [page,setPage]=useState<Page>(new URLSearchParams(location.search).get('overlay')==='lineup'?'overlays':new URLSearchParams(location.search).get('studio')==='3d'?'media':'inicio');
  const [lightningPublished,setLightningPublished]=useState(false);
  useEffect(()=>{let active=true;async function refresh(){try{const res=await fetch('/api/relampagos',{cache:'no-store'});if(!res.ok)return;const data=await res.json();if(active&&Array.isArray(data.tournaments))setLightningPublished(data.tournaments.some((t:{date?:string})=>typeof t.date==='string'&&t.date>=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Madrid'}).format(new Date())))}catch{}}refresh();const id=setInterval(refresh,30000);return()=>{active=false;clearInterval(id)}},[]);
  const [playerIndex,setPlayerIndex]=useState(0);
@@ -521,3 +523,4 @@ const statsOverlay=new URLSearchParams(location.search).get('overlay')==='stats'
 const lineupOverlay=new URLSearchParams(location.search).get('overlay')==='lineup';
 if(statsOverlay||liveOverlay){document.documentElement.style.setProperty('background','transparent','important');document.body.style.setProperty('background','transparent','important');}
 createRoot(document.getElementById('root')!).render(<SiteBoundary>{liveOverlay?<LiveControlRoom output/>:remoteLive?<LiveControlRoom/>:statsOverlay?<StreamPlayerStats/>:lineupOverlay?<StandaloneLineup/>:<App />}</SiteBoundary>);
+
