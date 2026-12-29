@@ -1,3 +1,4 @@
+import {ClubRadio} from './ClubRadio';
 import {ClubPerformance,HomePerformance,PlayerProgress} from './ClubPerformance';
 import {StreamOverlays} from './StreamOverlays';
 import {StreamPlayerStats} from './StreamPlayerStats';
@@ -505,6 +506,7 @@ function App(){
  <>{names.map(([id,name])=>{const c=comps.find(x=>x.id===id);return <section key={id} style={{marginBottom:42}}><h2 style={{fontFamily:'Barlow Condensed',fontSize:34,marginBottom:15}}>{name}</h2>{c?.standings?.length?<Standings competition={c}/>:<div className="note">{loading?'Cargando clasificación…':'Clasificación pendiente de datos verificados.'} <a href={id==='afj'?'https://www.eafcstats.es/competitions/259':id==='vpg'?'https://virtualprogaming.com/league/quinta-division-c':'https://virtualprogaming.com/league/superliga-zero-spain'} target="_blank" rel="noreferrer">Fuente oficial ↗</a></div>}</section>})}</>}
 
  </main>}
+ <ClubRadio/>
  {page!=='inicio'&&<XNews/>}<footer className="footer"><div className="wrap"><strong>LOS INTOCABLES FC 27</strong><span>AFJ 4ª · VPG 5ª · BRONZE ZERO</span></div></footer></div>
 }
 class SiteBoundary extends Component<{children:ReactNode},{error:string}> {

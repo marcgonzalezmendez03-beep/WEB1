@@ -30,3 +30,14 @@ se necesita almacenamiento persistente externo o una base de datos.
 No se ha desplegado en tu cuenta de Render ni se han cambiado los archivos
 de tu repositorio original. La compilación de React requiere Node y acceso
 a npm durante el despliegue.
+
+## Radio de fondo (Northflank)
+
+El minirreproductor es opcional, está apagado al abrir la web y conserva el volumen
+entre visitas. La navegación del portal mantiene el audio; las salidas independientes
+de OBS y los paneles no incluyen radio. Sin fuente de audio configurada, permanece oculto.
+
+Para habilitarlo, define `CLUB_RADIO_NAME` y `CLUB_RADIO_AUDIO_URL` con una fuente
+cuya reproducción en esta web esté expresamente autorizada. Se admite una ruta local
+o una URL HTTPS. No se incluye ninguna emisión comercial ni se retransmite audio
+mediante el servidor. No habilites Flaix FM sin el permiso y la fuente correspondientes.

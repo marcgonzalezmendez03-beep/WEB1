@@ -104,6 +104,21 @@ async def refresh_matches(request: __import__('fastapi').Request):
     guard(request)
     return await sync_matches()
 
+@app.get('/api/radio/config')
+def radio_config():
+    # Only configure audio that the club has permission to use on this website.
+    # No default external station stream, proxy, or automatic playback.
+    from urllib.parse import urlsplit
+    url = os.getenv('CLUB_RADIO_AUDIO_URL', '').strip()
+    name = os.getenv('CLUB_RADIO_NAME', 'Radio del club').strip()[:80] or 'Radio del club'
+    try:
+        parsed = urlsplit(url)
+        valid = (parsed.scheme == 'https' and bool(parsed.hostname) and not parsed.username and not parsed.password) or (url.startswith('/') and not url.startswith('//') and not parsed.netloc and not parsed.scheme and '\\' not in url)
+    except ValueError:
+        valid = False
+    return {'name': name, 'url': url if valid else ''}
+
+
 @app.get('/api/health')
 def health():
     return {'status': 'ok', 'time': datetime.now(timezone.utc).isoformat()}
