@@ -2,7 +2,7 @@
 import json
 import sqlite3
 import unittest
-from admin_panel import DEFAULT_ROSTER, apply_roster_refresh_20261229, roster_read
+from admin_panel import DEFAULT_ROSTER, apply_roster_refresh_20261229, apply_elliot_portrait_20261229, roster_read
 
 class RosterRefreshTests(unittest.TestCase):
     def setUp(self):
@@ -48,6 +48,18 @@ class RosterRefreshTests(unittest.TestCase):
         apply_roster_refresh_20261229(self.c)
         self.assertIn(["OTHER","DFC","15"], self.rows())
         self.assertFalse(any(p[0]=="ARIDAY" for p in self.rows()))
+
+    def test_elliot_portrait_updates_once_and_preserves_role(self):
+        self.original.append(["ELLIOT","MCO","11"])
+        self.c.execute("UPDATE roster_state SET players=? WHERE id=1", (json.dumps(self.original),))
+        apply_elliot_portrait_20261229(self.c)
+        players = self.rows()
+        self.assertEqual(players[:-1], self.original[:-1])
+        self.assertEqual(players[-1], ["ELLIOT","MCO","11","/players/elliot-20261229.webp"])
+        players[-1][3] = "none"
+        self.c.execute("UPDATE roster_state SET players=? WHERE id=1", (json.dumps(players),))
+        apply_elliot_portrait_20261229(self.c)
+        self.assertEqual(self.rows(), players)
 
     def test_clean_install_roster(self):
         self.assertEqual(len(DEFAULT_ROSTER), 19)
