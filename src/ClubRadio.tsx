@@ -73,17 +73,17 @@ export function ClubRadio() {
     setCollapsed(next);
     setPreference(COLLAPSED_KEY, next ? '1' : '0');
   }
-  if (!config) return null;
+  
   const running = state === 'playing' || state === 'loading';
   return <section className={'li-radio'+(collapsed?' li-radio--small':'')} aria-label="Radio de fondo">
     <audio ref={audio} preload="none" onPlaying={() => active.current && setState('playing')} onWaiting={() => active.current && setState('loading')} onError={() => active.current && stop('error')} onEnded={() => stop()} />
     <div className="li-radio-top">
-      <button type="button" className="li-radio-play" aria-label={running?'Detener radio':'Escuchar radio'} title={running?'Detener radio':'Escuchar radio'} onClick={() => running ? stop() : void start()}>
+      <button type="button" className="li-radio-play" aria-label={running?'Detener radio':'Escuchar radio'} title={running?'Detener radio':'Escuchar radio'} onClick={() => running ? stop() : config ? void start() : window.open('https://www.flaixfm.cat/', '_blank', 'noopener,noreferrer')}>
         {running ? <Pause size={18} fill="currentColor"/> : <Play size={18} fill="currentColor"/>}
       </button>
       <div className="li-radio-title">
-        <strong><Headphones size={14} aria-hidden="true"/> {config.name}</strong>
-        <span role="status">{state==='playing'?'En directo':state==='loading'?'Conectando…':state==='error'?'No disponible · reintentar':'Radio apagada'}</span>
+        <strong><Headphones size={14} aria-hidden="true"/> {config?.name || 'Flaix FM'}</strong>
+        <span role="status">{!config?'Emisión no disponible':state==='playing'?'En directo':state==='loading'?'Conectando…':state==='error'?'No disponible · reintentar':'Radio apagada'}</span>
       </div>
       <button type="button" className="li-radio-icon" aria-label={collapsed?'Mostrar controles':'Ocultar y detener radio'} aria-expanded={!collapsed} onClick={() => { if (!collapsed) stop(); toggleCollapsed(); }}>{collapsed?<ChevronUp size={18}/>:<X size={18}/>}</button>
     </div>
