@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import secrets
 import json
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from sync import sync_one, SOURCES, SYNC_STATUS
 from admin_panel import router as admin_router, guard
 from lightning import router as lightning_router
@@ -295,7 +295,9 @@ if DIST.exists():
         raise HTTPException(404, 'Asset not found')
 
     @app.get('/{path:path}')
-    def frontend(path: str):
+    def frontend(path: str, request: Request):
+        if request.query_params.get('admin_view') or request.query_params.get('studio'):
+            guard(request)
         if path.startswith('api/'):
             raise HTTPException(404, 'API endpoint not found')
         target = (DIST / path).resolve()
