@@ -453,7 +453,8 @@ async def register(req:Request):
 @router.get("/api/auth/me")
 def current_user(req:Request):
     username=session_user(req)
-    return {"logged_in":bool(username),"username":username,"is_admin":username=="admin" and authorized(req)}
+    is_admin=authorized(req)
+    return {"logged_in":bool(username) or is_admin,"username":username or ("admin" if is_admin else None),"is_admin":is_admin}
 @router.get("/logout")
 def user_logout():
     resp=RedirectResponse("/",status_code=303)
