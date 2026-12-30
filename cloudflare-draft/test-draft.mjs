@@ -31,3 +31,22 @@ const registered=await request('/api/account/register',{name:'ordinary',chatName
 // Check the browser JavaScript as well as worker JS.
 const html=await (await worker.fetch(new Request(root+'/'),env)).text();const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];new Function(script);assert.ok(html.includes('href="#intos"'));
 console.log('PASS: Twitch aliases, web join, withdraw, captain preservation, user isolation, roles, age gate, balances, idempotency, pack, roulette, browser syntax');
+// INTOS administration: only admin credentials, account-level isolation, exact amounts and durable audit.
+assert.equal((await request('/api/admin/intos')).status,403);
+assert.equal((await request('/api/admin/intos',undefined,ordinary)).status,403);
+let listing=await ok('/api/admin/intos?q=ordinary',undefined,admin);assert.equal(listing.accounts.length,1);const ordinaryId=listing.accounts[0].id;assert.equal(listing.accounts[0].balance,500);
+const adjustment={accountId:ordinaryId,mode:'add',amount:150,reason:'Premio draft',id:'admin-test-00000001'};
+assert.equal((await request('/api/admin/intos',adjustment,ordinary)).status,403);
+assert.equal((await request('/api/admin/intos',adjustment,{...admin,Origin:'https://evil.example'})).status,403);
+let adjusted=await ok('/api/admin/intos',adjustment,admin);assert.equal(adjusted.balance,650);assert.equal((await ok('/api/intos',undefined,ordinary)).balance,650);
+adjusted=await ok('/api/admin/intos',adjustment,admin);assert.equal(adjusted.balance,650);assert.equal(adjusted.replayed,true);
+assert.equal((await request('/api/admin/intos',{...adjustment,amount:151},admin)).status,409);
+adjusted=await ok('/api/admin/intos',{...adjustment,mode:'remove',amount:50,id:'admin-test-00000002'},admin);assert.equal(adjusted.balance,600);
+assert.equal((await request('/api/admin/intos',{...adjustment,mode:'remove',amount:601,id:'admin-test-00000003'},admin)).status,400);
+adjusted=await ok('/api/admin/intos',{...adjustment,mode:'set',amount:0,id:'admin-test-00000004'},admin);assert.equal(adjusted.balance,0);
+for(let i=0;i<66;i++)await ok('/api/admin/intos',{...adjustment,amount:1,id:'admin-test-history-'+i},admin);
+adjusted=await ok('/api/admin/intos',adjustment,admin);assert.equal(adjusted.balance,66);assert.equal(adjusted.replayed,true);assert.equal(db.prepare('SELECT count(*) n FROM draft_intos_adjustments').get().n,69);
+listing=await ok('/api/admin/intos?account='+ordinaryId,undefined,admin);assert.equal(listing.adjustments.length,50);assert.equal(listing.adjustments[0].account_id,ordinaryId);assert.ok(listing.adjustments.every(a=>a.reason==='Premio draft'));
+assert.equal((await ok('/api/intos',undefined,ordinary)).balance,66);assert.ok((await ok('/api/intos',undefined,admin)).balance>=640);
+assert.ok(html.includes('id="header-intos-balance"'));assert.ok(html.includes('intos-wheel-canvas'));assert.ok(html.includes('Administrar puntos'));
+console.log('PASS: administrator authorization, CSRF, add/remove/set, nonnegative balance, persistent audit, replay after history eviction, header and roulette markup');
