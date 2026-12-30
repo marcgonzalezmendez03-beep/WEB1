@@ -50,3 +50,20 @@ listing=await ok('/api/admin/intos?account='+ordinaryId,undefined,admin);assert.
 assert.equal((await ok('/api/intos',undefined,ordinary)).balance,66);assert.ok((await ok('/api/intos',undefined,admin)).balance>=640);
 assert.ok(html.includes('id="header-intos-balance"'));assert.ok(html.includes('intos-wheel-canvas'));assert.ok(html.includes('Administrar puntos'));
 console.log('PASS: administrator authorization, CSRF, add/remove/set, nonnegative balance, persistent audit, replay after history eviction, header and roulette markup');
+// Roulette: real pockets and all supported bet types, exact payouts controlled by the server.
+assert.equal((await request('/api/intos',{type:'equip',title:'Francotirador',id:'equip-not-owned-0001'},ordinary)).status,400);
+await ok('/api/admin/intos',{accountId:ordinaryId,mode:'set',amount:1000,reason:'Saldo para pruebas de ruleta',id:'roulette-admin-0001'},admin);
+const originalRandom=crypto.getRandomValues.bind(crypto);let forced=[];crypto.getRandomValues=arr=>{if(arr instanceof Uint32Array&&arr.length===1&&forced.length){arr[0]=forced.shift();return arr}return originalRandom(arr)};
+try{
+ const cases=[['number:17',17,350],['black',17,10],['red',17,-10],['odd',17,10],['dozen:2',17,20],['column:2',17,20],['low',17,10],['number:0',0,350],['even',0,-10],['high',36,10]];
+ for(const [idx,[wager,number,delta]] of cases.entries()){forced=[number];const x=await ok('/api/intos',{type:'spin',wager,bet:10,id:'new-roulette-test-'+idx},ordinary);assert.equal(x.result.number,number);assert.equal(x.result.delta,delta);assert.equal(x.result.choice,wager)}
+ assert.equal((await request('/api/intos',{type:'spin',wager:'number:37',bet:10,id:'bad-roulette-number'},ordinary)).status,400);
+ assert.equal((await request('/api/intos',{type:'spin',wager:'red',bet:10,id:'roulette-over-limit'},ordinary)).status,400);
+ forced=[65,0];const pack=await ok('/api/intos',{type:'pack',id:'new-title-pack-0001'},ordinary);assert.equal(pack.result.card,'Francotirador');assert.equal(pack.result.rarity,'Rara');assert.equal(pack.result.effect,'rare');assert.equal(pack.wallet.inventory.find(x=>x.name==='Francotirador').count,1);
+ let equipped=await ok('/api/intos',{type:'equip',title:'Francotirador',id:'equip-owned-title-01'},ordinary);assert.equal(equipped.wallet.equipped.name,'Francotirador');assert.equal(equipped.wallet.balance,pack.wallet.balance);
+ await ok('/api/action',{type:'join',positions:['DC']},ordinary);let front=await publicState();let player=front.players.find(x=>x.name==='ordinary');assert.equal(player.playerTitle.name,'Francotirador');assert.equal(player.playerTitle.effect,'rare');assert.ok(!('accountId' in player));assert.ok(!('balance' in player));
+ assert.equal((await ok('/api/intos',undefined,ordinary)).equipped.name,'Francotirador');assert.notEqual((await ok('/api/intos',undefined,admin)).equipped?.name,'Francotirador');
+ await ok('/api/intos',{type:'equip',title:'',id:'unequip-owned-00001'},ordinary);front=await publicState();assert.ok(!front.players.find(x=>x.name==='ordinary').playerTitle);
+}finally{crypto.getRandomValues=originalRandom}
+assert.ok(html.includes('roulette-numbers'));assert.ok(html.includes('profile-inventory'));assert.ok(html.includes('data-equip-title'));assert.ok(html.includes('title-legendary'));
+console.log('PASS: all roulette bet types, exact payout and daily limit, rare title pack, owned-only equip, persistent private inventory, public draft title, unequip');
