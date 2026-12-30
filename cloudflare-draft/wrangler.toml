@@ -1,0 +1,10 @@
+name = "los-intocables-draft"
+main = "worker/index.js"
+compatibility_date = "2026-12-30"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "intocables-draft"
+database_id = "REEMPLAZAR_CON_ID_D1"
+migrations_dir = "drizzle"
