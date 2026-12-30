@@ -6,5 +6,5 @@ workers_dev = true
 [[d1_databases]]
 binding = "DB"
 database_name = "intocables-draft"
-database_id = "REEMPLAZAR_CON_ID_D1"
+database_id = "7b7d5343-7fab-49c4-8456-a6bcddbe4705"
 migrations_dir = "drizzle"
