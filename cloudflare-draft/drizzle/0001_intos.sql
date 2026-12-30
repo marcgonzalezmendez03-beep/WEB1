@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS draft_intos_wallets (account_id TEXT PRIMARY KEY, version INTEGER NOT NULL DEFAULT 0, data TEXT NOT NULL);

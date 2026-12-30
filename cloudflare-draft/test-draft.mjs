@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {createHmac} from 'node:crypto';
+import worker from './worker/index.js';
+const db=new DatabaseSync(':memory:');
+db.exec('CREATE TABLE draft_state (id INTEGER PRIMARY KEY, version INTEGER NOT NULL DEFAULT 0, data TEXT NOT NULL)');
+const DB={prepare(sql){let params=[];const stmt=()=>db.prepare(sql);return {bind(...x){params=x;return this},async first(){return stmt().get(...params)},async all(){return {results:stmt().all(...params)}},async run(){return {meta:stmt().run(...params)}}}},async batch(stmts){db.exec('BEGIN');try{const results=[];for(const stmt of stmts)results.push(await stmt.run());db.exec('COMMIT');return results}catch(e){db.exec('ROLLBACK');throw e}}};
+const env={DB,ADMIN_KEY:'test-admin-key',TWITCH_EVENT_SECRET:'test-event-secret-long',TWITCH_BROADCASTER_ID:'channel1',TWITCH_BOT_ID:'bot1'};
+const root='https://draft.example';
+const admin={Authorization:'Bearer '+env.ADMIN_KEY};
+async function request(path,body,headers={}){const res=await worker.fetch(new Request(root+path,{method:body===undefined?'GET':'POST',headers:{...headers,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)}),env);return {status:res.status,data:await res.json(),headers:res.headers}}
+async function ok(path,body,headers){const r=await request(path,body,headers);assert.equal(r.status,200,JSON.stringify(r.data));return r.data}
+let seq=0;async function chat(name,user,msg){const id='event-'+(++seq),ts=new Date(Date.now()+seq).toISOString(),raw=JSON.stringify({subscription:{type:'channel.chat.message',condition:{broadcaster_user_id:'channel1'}},event:{broadcaster_user_id:'channel1',chatter_user_login:name,chatter_user_id:user,message:{text:msg}}});const headers={'Twitch-Eventsub-Message-Id':id,'Twitch-Eventsub-Message-Timestamp':ts,'Twitch-Eventsub-Message-Type':'notification','Twitch-Eventsub-Message-Signature':'sha256='+createHmac('sha256',env.TWITCH_EVENT_SECRET).update(id+ts+raw).digest('hex')};const res=await worker.fetch(new Request(root+'/api/twitch/eventsub',{method:'POST',headers,body:raw}),env);assert.equal(res.status,204)}
+const publicState=()=>ok('/api/state');
+await ok('/api/action',{type:'open'},admin);
+await chat('mgmendez2121','t1','!entrar medio');
+let s=await publicState();assert.equal(s.players.length,1);assert.equal(s.players[0].name,'mgmendez2121');const id=s.players[0].id;
+await chat('losintocablesfc','t2','!entrar defensa');s=await publicState();assert.equal(s.players.length,1);assert.equal(s.players[0].id,id);assert.deepEqual(s.players[0].positions,['DFC']);
+await ok('/api/action',{type:'join',positions:['DC']},admin);s=await publicState();assert.equal(s.players.length,1);assert.equal(s.players[0].id,id);
+let me=await ok('/api/session',undefined,admin);assert.equal(me.role,'admin');assert.equal(me.entry.id,id);
+await chat('another','t3','!entrar portero');assert.equal((await publicState()).players.length,2);
+await chat('losintocablesfc','t2','!salir');s=await publicState();assert.equal(s.players.length,1);assert.equal(s.players[0].name,'another');assert.equal((await ok('/api/session',undefined,admin)).role,'admin');
+// Regression: existing historical Twitch/web duplicates are consolidated before the draft starts.
+let row=db.prepare('SELECT data FROM draft_state WHERE id=1').get(),legacy=JSON.parse(row.data);legacy.players.push({id:'old-t1',name:'mgmendez2121',twitchId:'t1',positions:['MC'],approved:true,elo:1000},{id:'old-t2',name:'losintocablesfc',twitchId:'t2',positions:['DFC'],approved:true,elo:1000},{id:'old-web',name:'mgmendez2121',accountId:'li-admin-player',positions:['DC'],approved:true,elo:1000});legacy.teams[0].captainPlayerId='old-t2';legacy.teams[0].captain='losintocablesfc';db.prepare('UPDATE draft_state SET data=?,version=version+1 WHERE id=1').run(JSON.stringify(legacy));s=await publicState();assert.equal(s.players.length,2);assert.equal(s.players.find(p=>p.name==='mgmendez2121').id,'old-t2');assert.equal(s.teams[0].captain,'mgmendez2121');
+// No unsigned request or alias grants administration.
+assert.equal((await request('/api/action',{type:'close'})).status,400);assert.equal((await request('/api/intos')).status,401);assert.equal((await request('/api/intos',undefined,admin)).status,403);
+await ok('/api/account/profile',{chatName:'losintocablesfc',ageConfirmed:true},admin);let w=await ok('/api/intos',undefined,admin);assert.equal(w.balance,500);let action={type:'daily',id:'daily-unique-00001'};let x=await ok('/api/intos',action,admin);assert.equal(x.wallet.balance,750);x=await ok('/api/intos',action,admin);assert.equal(x.wallet.balance,750);assert.equal((await request('/api/intos',{type:'daily',id:'daily-unique-00002'},admin)).status,400);
+x=await ok('/api/intos',{type:'pack',id:'pack-unique-000001'},admin);assert.equal(x.wallet.balance,650);assert.equal(Object.values(x.wallet.cards).reduce((a,b)=>a+b,0),1);
+x=await ok('/api/intos',{type:'spin',id:'spin-unique-000001',color:'red',bet:10},admin);assert.ok([640,660].includes(x.wallet.balance));assert.equal(x.wallet.spins,1);assert.equal((await request('/api/intos',{type:'spin',id:'spin-unique-000002',color:'red',bet:10000},admin)).status,400);
+const registered=await request('/api/account/register',{name:'ordinary',chatName:'ordinary',ageConfirmed:true,password:'test-password'});assert.equal(registered.status,200);const ordinary={Cookie:registered.headers.get('set-cookie').split(';')[0]};assert.equal((await ok('/api/session',undefined,ordinary)).role,'player');assert.equal((await ok('/api/intos',undefined,ordinary)).balance,500);assert.equal((await request('/api/action',{type:'close'},ordinary)).status,400);
+// Check the browser JavaScript as well as worker JS.
+const html=await (await worker.fetch(new Request(root+'/'),env)).text();const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];new Function(script);assert.ok(html.includes('href="#intos"'));
+console.log('PASS: Twitch aliases, web join, withdraw, captain preservation, user isolation, roles, age gate, balances, idempotency, pack, roulette, browser syntax');
