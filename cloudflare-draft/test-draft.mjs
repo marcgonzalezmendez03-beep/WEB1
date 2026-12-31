@@ -67,3 +67,36 @@ try{
 }finally{crypto.getRandomValues=originalRandom}
 assert.ok(html.includes('roulette-numbers'));assert.ok(html.includes('profile-inventory'));assert.ok(html.includes('data-equip-title'));assert.ok(html.includes('title-legendary'));
 console.log('PASS: all roulette bet types, exact payout and daily limit, rare title pack, owned-only equip, persistent private inventory, public draft title, unequip');
+
+ // Verified Twitch linking: no account ownership from an unverified profile field.
+ const reg2=await request('/api/account/register',{name:'eaSecond',chatName:'twSecond',ageConfirmed:true,password:'test-password'});assert.equal(reg2.status,200);
+ const second={Cookie:reg2.headers.get('set-cookie').split(';')[0]};
+ assert.equal((await request('/api/account/twitch-link',{login:'twSecond'})).status,401);
+ assert.equal((await request('/api/account/twitch-link',{login:'losintocablesfc'},second)).status,400);
+ assert.equal((await request('/api/account/twitch-link',{login:'twSecond'},{...second,Origin:'https://wrong.example'})).status,403);
+ await ok('/api/action',{type:'join',positions:['MC']},second);
+ await chat('twsecond','tsecond','!entrar defensa');
+ let beforeLink=await publicState();const twEntry=beforeLink.players.find(p=>p.name==='twsecond');const webEntry=beforeLink.players.find(p=>p.name==='eaSecond');assert.ok(twEntry&&webEntry);
+ await ok('/api/action',{type:'captain',team:1,id:twEntry.id},admin);
+ let challenge=await ok('/api/account/twitch-link',{login:'@TwSecond'},second);
+ assert.match(challenge.command,/^!vincular [a-f0-9]{24}$/);
+ await chat('wronglogin','evil',challenge.command);assert.equal((await ok('/api/session',undefined,second)).twitchLogin,'');assert.equal((await publicState()).players.filter(p=>[twEntry.id,webEntry.id].includes(p.id)).length,2);
+ await chat('twsecond','tsecond',challenge.command);
+ let linked=await ok('/api/session',undefined,second);assert.equal(linked.twitchLogin,'twsecond');assert.equal(linked.role,'player');assert.equal(linked.captainTeam,1);
+ let afterLink=await publicState();assert.equal(afterLink.players.filter(p=>[twEntry.id,webEntry.id].includes(p.id)).length,1);assert.equal(afterLink.players.find(p=>p.name==='eaSecond').id,twEntry.id);
+ assert.deepEqual(afterLink.players.find(p=>p.name==='eaSecond').positions,['DFC']);
+ assert.equal(afterLink.teams[1].captain,'eaSecond');
+ await chat('newlogin','tsecond','!entrar portero');assert.deepEqual((await publicState()).players.find(p=>p.name==='eaSecond').positions,['POR']);
+ await ok('/api/action',{type:'join',positions:['DC','LAT']},second);assert.deepEqual((await publicState()).players.find(p=>p.name==='eaSecond').positions,['DC','LAT']);
+ await chat('twsecond','tsecond',challenge.command);assert.equal((await publicState()).players.filter(p=>p.name==='eaSecond').length,1);
+ assert.equal((await request('/api/account/twitch-link',{login:'newlogin'},second)).status,400);
+ let other=await ok('/api/account/twitch-link',{login:'twsecond'},ordinary);await chat('twsecond','tsecond',other.command);assert.equal((await ok('/api/session',undefined,ordinary)).twitchLogin,'');
+ db.prepare('UPDATE draft_twitch_links SET expires_at=0 WHERE account_id=?').run(ordinaryId);
+ await chat('twsecond','unused-id',other.command);assert.equal((await ok('/api/session',undefined,ordinary)).twitchLogin,'');
+ let last=await ok('/api/account/twitch-link',{login:'ordinary'},ordinary);await chat('ordinary','ordinary-twitch-id',last.command);
+ assert.equal((await ok('/api/session',undefined,ordinary)).twitchLogin,'ordinary');
+ await chat('twsecond','tsecond','!salir');assert.equal((await publicState()).players.filter(p=>p.name==='eaSecond').length,0);
+ assert.equal((await ok('/api/session',undefined,admin)).role,'admin');
+ assert.equal(db.prepare('SELECT count(*) n FROM draft_twitch_links WHERE twitch_id IS NOT NULL').get().n,2);
+ assert.ok(html.includes('Vincular Twitch al perfil'));
+ console.log('PASS: verified Twitch proof, wrong sender, one-time code, expired code, unique stable Twitch ID, captain preservation, one registration, positions, CSRF, reserved names, admin role, unlink withdrawal');
