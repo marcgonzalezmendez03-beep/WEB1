@@ -299,14 +299,15 @@ async def form(req,u):
     return f
 @router.get("/perfil")
 def profile(req:Request,q:str=""):
-    if not session_user(req): return RedirectResponse("/login",303)
+    if not session_user(req): return RedirectResponse("/login?"+urlencode({"next":"/perfil"}),303)
     if session_user(req)=="admin": return RedirectResponse("/admin",303)
     u=user(req)
     with closing(db()) as c:
         link=c.execute("SELECT * FROM captain_links WHERE username=?",(u,)).fetchone()
         assigned=c.execute("SELECT * FROM tournament_links WHERE club_id=?",(link["club_id"],)).fetchall() if link and link["approved"] else []
         occupied=manager_count(c,link["club_id"]) if link else 0
-    s='<div style="display:flex;gap:12px;flex-wrap:wrap"><a href="/?page=intos">Mis INTOS y perfil personal</a><a href="/?page=tienda">Tienda e inventario</a></div><h1>Mi centro de competición</h1><p>Mánager · '+esc(u)+' · <a href="/logout">Cerrar sesión</a></p><article><h2>Vincular equipo de EA SPORTS</h2><p>Hasta tres mánagers por club, con aprobación individual.</p>'
+    role="Capitán / mánager" if link and link["approved"] else "Jugador"
+    s='<h1>Mi perfil</h1><p>'+esc(role)+' · '+esc(u)+' · <a href="/logout">Cerrar sesión</a></p><article><h2>Vincular club de EA SPORTS (opcional)</h2><p>Solo si quieres solicitar ser capitán o mánager de un club. No necesitas vincularlo para participar en el Draft ni navegar por la web. Hasta tres mánagers por club, con aprobación individual.</p>'
     if link:s+='<div class="captain-club-preview">'+captain_crest_markup(link["club_id"])+'<div><strong>'+esc(link["club_name"])+'</strong><small>EA ID '+esc(link["club_id"])+' · '+("Aprobado" if link["approved"] else "Pendiente de aprobación")+' · '+str(occupied)+'/'+str(MAX_MANAGERS_PER_CLUB)+' mánagers</small></div></div>'
     if link and not link["approved"] and occupied>=MAX_MANAGERS_PER_CLUB:s+='<p>El club tiene todas sus plazas ocupadas. Tu solicitud quedará pendiente hasta que haya una plaza disponible.</p>'
     if not link or not link["approved"]:
@@ -323,6 +324,7 @@ def profile(req:Request,q:str=""):
                 status=getattr(exc,"status_code",None)
                 s+='<p>EA no disponible ('+esc("HTTP "+str(status) if status else type(exc).__name__)+'). Vuelve a intentarlo.</p>'
     s+='</article><article><h2>Mis partidos</h2>'
+    if not link or not link["approved"]:s+='<p>Los partidos del club aparecerán aquí si se aprueba tu solicitud de capitán.</p>'
     for t in get_all():
         if t.get("draft"):continue
         teams={a["team"] for a in assigned if a["tournament"]==t["id"]}
@@ -785,7 +787,7 @@ def match_center(req:Request,tid:str,cup:int,r:int,i:int,sync:str="",choose:int=
     url=f"/relampagos/partido/{tid}/{cup}/{r}/{i}"
     score="VS" if m["score"] is None else " : ".join(map(str,m["score"]))
     phase="Jornada "+str(r+1) if cup==-1 else t["cups"][cup]["name"] if t.get("cups") else "Eliminatorias"
-    s=report_styles()+'<p><a href="/">← Volver a la web</a>'
+    s=report_styles()+'<p><a href="/?page=relampagos">← Volver a Relámpagos</a>'
     if admin:s+=' · <a href="'+esc(admin_fixture_url(tid,cup,r,i))+'">Volver al panel de este partido</a>'
     elif u:s+=' · <a href="/perfil">Mis partidos</a>'
     s+='</p><article style="border:1px solid #d6ad5c;padding:24px;text-align:center;background:radial-gradient(ellipse at top,#45371e,#111318 70%)"><small style="color:#e4bd70">⚡ '+esc(t["name"])+' · '+esc(phase)+'</small><p>'+esc(m["time"].replace("T"," · "))+' · Hora de Madrid</p><div class="lt-hero-teams"><h2>'+crest_placeholder(tid,m["a"])+esc(m["a"] or "Pendiente")+'</h2><strong class="lt-match-score" style="font-size:clamp(24px,6vw,48px)">'+esc(score)+'</strong><h2>'+crest_placeholder(tid,m["b"])+esc(m["b"] or "Pendiente")+'</h2></div><p>'+esc(("En revisión · pendiente de confirmación" if m.get("reset_review") else "Verificado por EA" if m.get("source")=="EA" else "Resultado manual confirmado") if m["score"] is not None else "Pendiente de resultado")+'</p></article>'
@@ -822,7 +824,7 @@ def match_center(req:Request,tid:str,cup:int,r:int,i:int,sync:str="",choose:int=
     elif m["score"] is not None:
         if allowed and sync in SYNC_MESSAGES:s+='<p role="status" class="lt-sync-notice ok">'+esc(SYNC_MESSAGES[sync])+'</p>'
         s+='<p>Este resultado ya está confirmado. Si hay un error, contacta con el administrador.</p>'
-    elif not u:s+='<p><a href="/login">Inicia sesión para reportar</a></p>'
+    elif not u:s+='<p><a href="/login?'+esc(urlencode({"next":url}))+'">Inicia sesión para reportar</a></p>'
     elif not (admin or side):s+='<p>Solo los capitanes aprobados y asignados a este partido pueden reportar.</p>'
     else:s+='<p>El partido aún no tiene los dos equipos definidos.</p>'
     if reports and (admin or side) and m["score"] is None:
