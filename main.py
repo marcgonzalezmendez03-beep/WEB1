@@ -15,6 +15,7 @@ from captains import router as captain_router, periodic as captain_periodic
 from monid_free import router as monid_router, periodic as monid_periodic
 from fc27_importer import periodic_matches, sync_matches, STATUS as MATCH_IMPORT_STATUS
 import asyncio
+from club_hub import club_hub
 import os
 from contextlib import asynccontextmanager
 from fastapi.responses import FileResponse
@@ -101,6 +102,11 @@ def health():
 @app.get('/api/competitions')
 def competitions():
     return {'competitions': [load_competition(*c) for c in COMPETITIONS]}
+
+@app.get('/api/club-hub')
+def public_club_hub():
+    from fastapi.responses import JSONResponse
+    return JSONResponse(club_hub(competitions()["competitions"]),headers={"Cache-Control":"public,max-age=30"})
 
 @app.get('/api/competitions/{competition_id}')
 def competition(competition_id: str):

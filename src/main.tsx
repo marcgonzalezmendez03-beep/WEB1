@@ -1,3 +1,5 @@
+import {ClubHome,CompetitionCards,NewsPage,PageIntro,ProShell,useClubHub,pageNames,type ClubPage,type CompCard} from './ProClub';
+import './ProClub.css';
 import {MonidMedia, mediaHubStyle} from './MonidMedia';
 import {StreamPlayerStats} from './StreamPlayerStats';
 import {StreamOverlays} from './StreamOverlays';
@@ -11,26 +13,15 @@ import { SeasonReveal } from './SeasonReveal';
 import { BroadcastStudio } from './BroadcastStudio';
 
 import {Lightning} from './Lightning';
-type Page = 'overlays' | 'relampagos' | 'media' | 'season' | 'broadcast' | 'videos' | 'inicio' | 'competiciones' | 'partidos' | 'plantilla' | 'clasificaciones' | 'alineacion';
+type Page = ClubPage;
 type StandingsRow = {position?:string|number;team?:string;played?:string|number;won?:string|number;drawn?:string|number;lost?:string|number;gd?:string|number;points?:string|number};
 type Competition = {id:string;name:string;status:string;message?:string;standings?:StandingsRow[];matches?:unknown[];updated_at?:string|null};
-const links: {id:Page;name:string;description:string;number:string}[] = [
- {id:'overlays',name:'Stream Overlays',description:'Gold Elite · introducción cinematográfica y OBS',number:'08'},
- {id:'competiciones',name:'Competiciones',description:'AFJ 4ª · VPG 5ª · Bronze Zero',number:'01'},
- {id:'partidos',name:'Partidos',description:'Calendario y resultados',number:'02'},
- {id:'plantilla',name:'Plantilla',description:'Conoce a nuestros jugadores',number:'03'},
- {id:'clasificaciones',name:'Clasificaciones',description:'Posiciones de las ligas',number:'04'},
- {id:'alineacion',name:'Alineación',description:'Crea tu once y cambia la formación',number:'05'},
- {id:'media',name:'Media Hub',description:'Estudio creativo · vídeo, gráficos y Twitch',number:'06'},
- {id:'relampagos',name:'Relámpagos',description:'Torneos · cuadro y resultados',number:'07'}
-];
 const initialPlayers=[['ADRIAN','POR','1'],['GERARD','POR','20'],['ADRIAN','DFC','14'],['ISMAEL','DFC','4'],['PARRITA','DFC','5'],['LITO','DFC','24'],['JONATHAN','CAD','23'],['JACK','CAD','99'],['PENSUKU','CAI','19'],['MANUEL','CAR','18'],['LOREN','MC','29'],['MARC','MC','21'],['ELLIOT','MCO','11'],['BRIAN','EI','10'],['ERIC','DC','12']];
 function Standings({competition}:{competition:Competition}){
  const rows=competition.standings||[];
  if(!rows.length)return <div className="note">Clasificación pendiente de datos verificados. <a href={competition.id==='afj'?'https://www.eafcstats.es/competitions/259':competition.id==='vpg'?'https://virtualprogaming.com/league/quinta-division-c':'https://virtualprogaming.com/league/superliga-zero-spain'} target="_blank" rel="noreferrer">Ver fuente oficial ↗</a></div>;
  return <><div className="tablewrap"><table className="standings"><thead><tr><th>POS</th><th>EQUIPO</th><th>PJ</th><th>G</th><th>E</th><th>P</th><th>DG</th><th>PTS</th></tr></thead><tbody>{rows.map((r,i)=><tr key={i} className={/los\\s*intocables/i.test(r.team||'')?'club-row':''}><td>{r.position??i+1}</td><td className="team-name">{r.team||'—'}</td><td>{r.played??'—'}</td><td>{r.won??'—'}</td><td>{r.drawn??'—'}</td><td>{r.lost??'—'}</td><td>{r.gd??'—'}</td><td><strong>{r.points??'—'}</strong></td></tr>)}</tbody></table></div><p className="standings-caption">Datos de la última instantánea disponible · {competition.updated_at?.slice(0,10)||'Fecha no disponible'}</p></>;
 }
-const titles:Record<Page,string>={overlays:'Stream Overlays',relampagos:'Relámpagos',media:'Media Hub',season:'Season Reveal',broadcast:'Broadcast Studio',videos:'Vídeos y clips',inicio:'Inicio',competiciones:'Competiciones',partidos:'Partidos',plantilla:'Plantilla',clasificaciones:'Clasificaciones',alineacion:'Alineación'};
 const style=`
 /* Vista compacta de partidos, diseñada para móvil */
 .match-center{width:100%;min-width:0}.match-filters{display:flex;gap:6px;overflow-x:auto;padding:2px 0 13px;margin-bottom:10px;scrollbar-width:none}.match-filters button{flex:0 0 auto;background:#1c1d24;border:1px solid #ffffff22;border-radius:6px;color:#ddd;padding:8px 11px;font-size:12px;font-weight:700}.match-filters button.chosen{background:#be243f;color:white}.match-entry{background:#17181e;border:1px solid #ffffff1c;border-radius:9px;margin:9px 0;overflow:hidden}.match-main{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:13px 14px;background:transparent;color:white;border:0;text-align:left}.match-ident{min-width:0;flex:1}.match-ident h3{font:800 18px 'Barlow Condensed',sans-serif;line-height:1.12;margin:5px 0;overflow-wrap:anywhere}.match-ident h3 span{color:#e6445d}.match-ident small{font-size:11px;color:#a7a7b2}.match-league{font-size:10px;color:#ef5068;font-weight:800}.match-result{text-align:right;flex-shrink:0}.match-result strong{display:block;font:900 25px 'Barlow Condensed',sans-serif;white-space:nowrap}.match-result small{display:block;color:#aaa;font-size:10px;margin-top:5px}.match-expanded{padding:12px 14px;border-top:1px solid #ffffff1b}.match-expanded h4{font-size:15px;color:#f05269;margin:6px 0 12px}.match-stat-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.match-stat-grid>div{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;background:#25262e;border-radius:5px;padding:9px}.match-stat-grid span{font-size:11px;color:#c4c4cd;overflow-wrap:anywhere}.match-stat-grid b{font-size:12px;text-align:right}.match-players section{padding:12px 0;border-top:1px solid #ffffff20}.match-players section>strong{display:block;margin-bottom:9px}.head{flex-wrap:wrap;gap:9px}.account-actions{margin-left:auto}.account-btn{padding:9px 12px}@media(max-width:600px){.header .head{display:flex;flex-direction:column;align-items:stretch;padding:12px 0;gap:10px}.header .logo{font-size:17px;justify-content:center;text-align:center}.header .menu{display:flex;flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;width:100%;gap:3px;padding-bottom:4px;scrollbar-width:none}.header .menu button{font-size:12px;white-space:nowrap;padding:9px 10px;flex:0 0 auto}.header .account-actions{width:100%;display:flex;justify-content:center;padding:0}.header .account-btn{font-size:12px;padding:9px 14px}.section{padding-top:14px}.section .title{font-size:clamp(30px,9vw,48px);margin:8px 0 15px}.match-main{padding:11px}.match-ident h3{font-size:17px}.match-result strong{font-size:23px}.match-expanded{padding:11px}.match-stat-grid>div{padding:8px 7px}}
@@ -179,50 +170,6 @@ function Lineup({players}:{players:string[][]}){
  const coords=positions(formation);
  return <div className="lineup-layout"><div><div className="lineup-controls"><label>FORMACIÓN <select value={formation} onChange={e=>setFormation(e.target.value as Formation)}>{Object.keys(formations).map(f=><option key={f} value={f}>{f}</option>)}</select></label><button onClick={()=>{setSlots(Array(11).fill(null));setActive(null);setSelected(null)}}>Vaciar once</button><button className="lineup-export" onClick={()=>{setExportError('');exportLineup(formation,slots,kit,false,roster).catch(()=>setExportError('No se pudo generar la imagen.'))}}>📸 Descargar imagen</button><button className="lineup-export" onClick={()=>{setExportError('');exportLineup(formation,slots,kit,true,roster).catch(()=>setExportError('No se pudo compartir la imagen.'))}}>Compartir once</button></div><div className="kit-editor"><div className="kit-editor-heading"><strong>DISEÑA TU EQUIPACIÓN</strong><span>Personaliza los colores y el estilo del once</span></div><div className="kit-options"><label>Principal <input aria-label="Color principal" type="color" value={kit.primary} onChange={e=>setKit(k=>({...k,primary:e.target.value}))}/></label><label>Secundario <input aria-label="Color secundario" type="color" value={kit.secondary} onChange={e=>setKit(k=>({...k,secondary:e.target.value}))}/></label><label>Detalles <input aria-label="Color de detalles" type="color" value={kit.trim} onChange={e=>setKit(k=>({...k,trim:e.target.value}))}/></label><label>Diseño <select value={kit.pattern} onChange={e=>setKit(k=>({...k,pattern:e.target.value as Kit['pattern']}))}><option value="stripe">Franja central</option><option value="halves">Mitades</option><option value="solid">Liso</option></select></label></div><div className="kit-preview"><Jersey number="10" kit={kit}/><span>VISTA PREVIA · EQUIPACIÓN TITULAR</span></div></div><div className="pitch" aria-label="Campo de fútbol para organizar la alineación"><div className="pitch-mid"/><div className="pitch-circle"/><div className="pitch-box pitch-box-top"/><div className="pitch-box pitch-box-bottom"/>{coords.map((p,i)=>{const n=slots[i];const player=n===null?null:roster[n];return <button key={i} className={'pitch-slot'+(active===i?' active':'')} style={{left:p.x+'%',top:p.y+'%'}} draggable={n!==null} onDragStart={e=>e.dataTransfer.setData('text/plain','slot:'+i)} onDragOver={e=>e.preventDefault()} onDrop={e=>drop(i,e)} onClick={()=>{if(selected!==null)assign(i,selected);else setActive(active===i?null:i)}} title="Pulsa para elegir un jugador o arrastra uno aquí">{portraitUrl(player)?<img src={portraitUrl(player)} alt={player?.[0]} style={{width:48,height:58,objectFit:'cover',objectPosition:'top',borderRadius:7}}/>:<Jersey number={player?player[2]:'+'} kit={kit}/>}<span className="pitch-name">{player?player[0]:'Elegir'}</span><span className="pitch-pos">{p.label}</span></button>})}</div>{exportError&&<p role="alert" className="lineup-help">{exportError}</p>}<p className="lineup-help">Pulsa una posición y después un jugador, o arrastra jugadores al campo. Puedes intercambiar jugadores entre posiciones. El once se guarda en este navegador.</p></div><aside className="lineup-roster"><h3>PLANTILLA <span>{slots.filter(x=>x!==null).length}/11</span></h3><p>Selecciona un jugador y toca su posición en el campo.</p><form className="helper-form" onSubmit={e=>{e.preventDefault();addHelper()}}><strong>+ AÑADIR AYUDAS</strong><input aria-label="Nombre de la ayuda" value={helperName} onChange={e=>setHelperName(e.target.value)} placeholder="Nombre del jugador" maxLength={22} required/><input aria-label="Dorsal de la ayuda" value={helperNumber} onChange={e=>setHelperNumber(e.target.value.replace(/[^0-9]/g,'').slice(0,3))} placeholder="Dorsal (opcional)" inputMode="numeric"/><button type="submit">Añadir ayuda</button></form><div className="lineup-player-list">{roster.map(([name,pos,num,photo],i)=><button key={i} draggable onDragStart={e=>e.dataTransfer.setData('text/plain','player:'+i)} className={'lineup-player'+(selected===i?' selected':'')+(slots.includes(i)?' used':'')} onClick={()=>pick(i)}>{portraitUrl([name,pos,num,photo])&&<img src={portraitUrl([name,pos,num,photo])} alt="" style={{width:36,height:42,objectFit:'cover',objectPosition:'top',borderRadius:5}}/>}<b>#{num}</b><span>{name}<small>{pos}</small></span><em>{slots.includes(i)?'EN EL 11':'+'}</em></button>)}</div><div className="helper-removal">{helpers.map((p,i)=><button key={i} type="button" onClick={()=>removeHelper(i)}>Eliminar ayuda: {p[0]} ×</button>)}</div>{active!==null&&<button className="remove-slot" onClick={()=>assign(active,null)}>Quitar jugador de la posición</button>}</aside></div>;
 }
-function XNews(){
- const [open,setOpen]=useState(false);
- const host=useRef<HTMLDivElement>(null);
- useEffect(()=>{
-  if(!open||!host.current)return;
-  const target=host.current;
-  target.innerHTML='';
-  const posts=[
-   {url:'https://x.com/AFJSpain/status/2120902736908619840',label:'Publicación de @AFJSpain'},
-   {url:'https://x.com/LosIntocablesFC/status/2119166154002530365',label:'Publicación de @LosIntocablesFC'}
-  ];
-  for(const post of posts){
-   const quote=document.createElement('blockquote');
-   quote.className='twitter-tweet';
-   quote.setAttribute('data-theme','dark');
-   const link=document.createElement('a');
-   link.href=post.url;
-   link.textContent=post.label;
-   link.target='_blank';
-   link.rel='noopener noreferrer';
-   quote.appendChild(link);
-   target.appendChild(quote);
-  }
-  const w=window as Window & {twttr?:{widgets?:{load:(element?:HTMLElement)=>void}}};
-  if(w.twttr?.widgets){w.twttr.widgets.load(target);return}
-  const existing=document.querySelector<HTMLScriptElement>('script[data-x-widget="true"]');
-  if(existing){existing.addEventListener('load',()=>w.twttr?.widgets?.load(target),{once:true});return}
-  const script=document.createElement('script');
-  script.src='https://platform.twitter.com/widgets.js';
-  script.async=true;
-  script.setAttribute('data-x-widget','true');
-  script.onload=()=>w.twttr?.widgets?.load(target);
-  document.body.appendChild(script);
- },[open]);
- return <aside className="x-news">
-  {open&&<div className="x-panel" role="dialog" aria-label="Noticias de Los Intocables en X">
-   <div className="x-panel-head"><div><strong>ÚLTIMAS NOTICIAS</strong><small>Los Intocables · AFJ Spain · X</small></div><button type="button" aria-label="Cerrar noticias" onClick={()=>setOpen(false)}>×</button></div>
-   <div className="x-feed" ref={host}><a href="https://x.com/LosIntocablesFC/status/2119166154002530365" target="_blank" rel="noreferrer">Ver publicaciones en X</a></div>
-   <div className="x-panel-foot"><a href="https://x.com/AFJSpain/status/2120902736908619840" target="_blank" rel="noreferrer">Ver último tuit en X ↗</a></div>
-  </div>}
-  <button type="button" className="x-launch" aria-expanded={open} onClick={()=>setOpen(v=>!v)}><span className="x-symbol">𝕏</span><span>{open?'Cerrar noticias':'Noticias del club'}</span></button>
- </aside>;
-}
-
 type MatchRecord={id:string;played_at:string;opponent:string;home_goals:number|null;away_goals:number|null;league:string|null;league_origin?:string|null;details:Record<string,unknown>};
 const leagueLabels:Record<string,string>={all:'Todos',unassigned:'Sin clasificar',vpg:'VPG 5ª',afj:'AFJ 4ª',bronze:'Bronze Zero',friendly:'Amistosos'};
 type StatDef={label:string;keys:string[];percent?:boolean};
@@ -300,9 +247,9 @@ function MatchCenter(){
  verifyRef.current=()=>void load();void load();const timer=setInterval(()=>void load(),300000);return()=>{active=false;verifyRef.current=()=>{};clearInterval(timer);};
  },[]);
  const shown=matches.filter(m=>(filter==='all'||(filter==='unassigned'?!m.league:m.league===filter))&&String(m.opponent||'').toLocaleLowerCase('es').includes(query.trim().toLocaleLowerCase('es')));
- const pages=1;
+ const pages=Math.max(1,Math.ceil(shown.length/12));
  const current=Math.min(historyPage,pages);
- const visible=shown;
+ const visible=shown.slice((current-1)*12,current*12);
  const completed=shown.filter(m=>m.home_goals!=null&&m.away_goals!=null);
  const wins=completed.filter(m=>m.home_goals!>m.away_goals!).length;
  const draws=completed.filter(m=>m.home_goals===m.away_goals).length;
@@ -408,27 +355,31 @@ const clubDesign=`
 function App(){
  const [players,setPlayers]=useState<string[][]>(initialPlayers);
  useEffect(()=>{fetch('/api/roster',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('Plantilla no disponible');return r.json()}).then(d=>{if(Array.isArray(d.players))setPlayers(d.players)}).catch(()=>{});},[]);
- const [page,setPage]=useState<Page>(new URLSearchParams(location.search).get('overlay')==='lineup'?'overlays':new URLSearchParams(location.search).get('page')==='media'?'media':new URLSearchParams(location.search).get('page')==='relampagos'?'relampagos':'inicio');
+ const readPage=():Page=>{const params=new URLSearchParams(location.search);const p=params.get('page');return params.get('overlay')==='lineup'?'overlays':p&&Object.prototype.hasOwnProperty.call(pageNames,p)?p as Page:'inicio'};
+ const [page,setPage]=useState<Page>(readPage);
  const [comps,setComps]=useState<Competition[]>([]);
  const [loading,setLoading]=useState(true);
  const [account,setAccount]=useState<{logged_in:boolean;username:string|null;is_admin:boolean}>({logged_in:false,username:null,is_admin:false});
  useEffect(()=>{fetch('/api/auth/me',{credentials:'same-origin'}).then(r=>r.json()).then(setAccount).catch(()=>{})},[]);
- useEffect(()=>{fetch('/api/competitions').then(r=>{if(!r.ok)throw new Error('API unavailable');return r.json()}).then(d=>setComps(Array.isArray(d.competitions)?d.competitions:[])).catch(()=>setComps([])).finally(()=>setLoading(false))},[]);
- const go=(p:Page)=>{setPage(p);const url=new URL(location.href);if(p==='relampagos'||p==='media')url.searchParams.set('page',p);else url.searchParams.delete('page');window.history.replaceState(null,'',url);window.scrollTo(0,0)};
+ useEffect(()=>{fetch('/api/competitions').then(r=>{if(!r.ok)throw Error('API unavailable');return r.json()}).then(d=>setComps(Array.isArray(d.competitions)?d.competitions:[])).catch(()=>setComps([])).finally(()=>setLoading(false))},[]);
+ useEffect(()=>{const back=()=>{setPage(readPage());window.scrollTo(0,0)};window.addEventListener('popstate',back);return()=>window.removeEventListener('popstate',back)},[]);
+ const {hub,status,refresh}=useClubHub();
+ const go=(p:Page)=>{setPage(p);const url=new URL(location.href);if(p==='inicio')url.searchParams.delete('page');else url.searchParams.set('page',p);if(p!=='overlays'&&url.searchParams.get('overlay')==='lineup')url.searchParams.delete('overlay');if(url.href!==location.href)history.pushState(null,'',url);window.scrollTo(0,0)};
  const names:[string,string][]=[['afj','AFJ · 4ª DIVISIÓN'],['vpg','VPG · 5ª DIVISIÓN'],['bronze','VPG · BRONZE ZERO']];
- return <div className="app"><style>{style}</style><style>{eliteStyle}</style><style>{clubDesign}</style><header className="header"><div className="wrap head"><a href="#" className="logo" onClick={e=>{e.preventDefault();go('inicio')}}><span className="shield">LI</span> LOS INTOCABLES <em>FC 27</em></a><div className="account-actions">{account.logged_in?<><span className="account-name">👤 {account.username}</span>{account.is_admin&&<a className="account-btn" href="/admin">Panel de control</a>}<a className="account-btn account-muted" href="/logout">Salir</a></>:<a className="account-btn" href="/login">Iniciar sesión</a>}</div><nav className="menu" aria-label="Navegación principal"><button className={page==='inicio'?'selected':''} onClick={()=>go('inicio')}>Inicio</button>{links.map(x=><button key={x.id} className={page===x.id?'selected':''} onClick={()=>go(x.id)}>{x.name}</button>)}</nav></div></header>
- {page==='inicio'?<main className="wrap home"><div className="club-hero"><div className="club-hero-copy"><div className="eyebrow">EST. 2026 <span style={{margin:"0 12px",opacity:.4}}> / </span> CLUBES PRO · FC 27</div><h1 className="hero-title">LOS <span>INTOCABLES.</span></h1><p className="subtitle">Bienvenido a la web oficial de Los Intocables FC. Sigue al equipo, consulta los resultados y descubre nuestra plantilla.</p><div className="legend-hero-actions"><button onClick={()=>go("partidos")}>EXPLORAR PARTIDOS ↗</button><button onClick={()=>go("plantilla")}>CONOCE AL EQUIPO</button></div></div><div className="hero-visual" aria-hidden="true"><div className="hero-mark">LI</div></div></div><div className="club-section-head"><h2>Competiciones</h2><button onClick={()=>go("clasificaciones")}>Ver clasificaciones →</button></div><div className="club-competitions">{names.map(([id,name])=><button key={id} onClick={()=>go("clasificaciones")}><small>COMPETICIÓN OFICIAL</small><strong>{name}</strong></button>)}</div><div className="club-section-head"><h2>Explora el club</h2></div><div className="tiles">{links.map(x=><button className="tile" key={x.id} onClick={()=>go(x.id)}><div className="tile-top"><span>↗</span></div><h2>{x.name}</h2><p>{x.description}</p></button>)}</div></main>:
- <main key={page} className="wrap section"><button className="back" onClick={()=>go('inicio')}>← Volver al inicio</button>{page==='relampagos'?<div style={{height:16}}/>:<><div className="eyebrow" style={{marginTop:35}}>Los Intocables · FC 27</div><h1 className="title">{titles[page]}</h1></>}
+ const fallbackCards:CompCard[]=names.map(([id,name])=>{const c=comps.find(x=>x.id===id);const row=c?.standings?.find(r=>['losintocables','losintocablesfc'].includes((r.team||'').toLowerCase().replace(/[^a-z0-9]/g,'')));return {id,name,teams:c?.standings?.length||0,position:row?.position==null?null:String(row.position),points:row?.points==null?null:String(row.points),verified_at:c?.updated_at}});
+ return <div className="app"><style>{style}</style><style>{eliteStyle}</style><style>{clubDesign}</style><ProShell page={page} account={account} go={go} status={status} hub={hub}>
+ {page==='inicio'?<main className="wrap pro-home"><ClubHome players={players} hub={hub} status={status} go={go} refresh={refresh} fallbackCards={fallbackCards}/></main>:
+ <main key={page} className="wrap section pro-content"><PageIntro page={page} go={go}/>
  {page==='plantilla'?<div className="players">{players.map(([name,pos,num,photo],i)=><div className="player" key={i}><div className="player-art"><span className="num">{num}</span>{portraitUrl([name,pos,num,photo])&&<img src={portraitUrl([name,pos,num,photo])} alt={name} loading="lazy" onError={e=>{e.currentTarget.hidden=true}}/>}</div><div className="player-info"><strong>{name}</strong><small>{pos} · #{num}</small></div></div>)}</div>:
  page==='overlays'?<><StreamOverlays players={players}/><StreamPlayerStats/></>:page==='media'?<MediaHub players={players} competitions={comps} isAdmin={account.is_admin}/>:page==='season'?<SeasonReveal players={players}/>:page==='broadcast'?<BroadcastStudio players={players} competitions={comps}/>:
  page==='videos'?<><VideosClips/><ClipEditor/></>:
  page==='relampagos'?<Lightning isAdmin={account.is_admin}/>:page==='alineacion'?<Lineup players={players}/>:
- page==='competiciones'?<div className="cards">{names.map(([id,name])=>{const c=comps.find(x=>x.id===id);return <article className="card" key={id}><div className="tag">COMPETICIÓN</div><h3>{name}</h3><p>{loading?'Cargando información…':c?.standings?.length?'Clasificación disponible: '+c.standings.length+' equipos.':'Clasificación pendiente de datos verificados.'}</p><button className="back" onClick={()=>go('clasificaciones')}>Ver clasificaciones →</button></article>})}</div>:
+ page==='competiciones'?<CompetitionCards cards={hub?.competitions||fallbackCards} go={go} full/>:
+ page==='noticias'?<NewsPage hub={hub} status={status}/>:
  page==='partidos'?<MatchCenter/>:
  <>{names.map(([id,name])=>{const c=comps.find(x=>x.id===id);return <section key={id} style={{marginBottom:42}}><h2 style={{fontFamily:'Barlow Condensed',fontSize:34,marginBottom:15}}>{name}</h2>{c?.standings?.length?<Standings competition={c}/>:<div className="note">{loading?'Cargando clasificación…':'Clasificación pendiente de datos verificados.'} <a href={id==='afj'?'https://www.eafcstats.es/competitions/259':id==='vpg'?'https://virtualprogaming.com/league/quinta-division-c':'https://virtualprogaming.com/league/superliga-zero-spain'} target="_blank" rel="noreferrer">Fuente oficial ↗</a></div>}</section>})}</>}
 
- </main>}
- <XNews/><footer className="footer"><div className="wrap"><strong>LOS INTOCABLES FC 27</strong><span>AFJ 4ª · VPG 5ª · BRONZE ZERO</span></div></footer></div>
+ </main>}</ProShell></div>
 }
 const statsOverlay=new URLSearchParams(location.search).get('overlay')==='stats';
 if(statsOverlay){document.documentElement.style.setProperty('background','transparent','important');document.body.style.setProperty('background','transparent','important');}

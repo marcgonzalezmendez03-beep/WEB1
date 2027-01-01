@@ -90,3 +90,9 @@ se realiza cada 30 segundos. Los torneos anteriores mantienen su formato.
   `/api/relampagos/sync/status` (admin) informa de verificaciones/revisiones y errores.
 - **Pruebas offline:** `python -m unittest test_lightning test_monid_free test_relampagos_pro`
   y `npm run build`. Ninguna prueba usa credenciales ni ejecuta consultas de pago.
+
+### Centro del club y noticias gratuitas
+
+La portada consulta `GET /api/club-hub`: últimos cinco resultados registrados, instantáneas de las ligas, progreso de torneos y datos públicos de la caché de Monid. El endpoint no ejecuta consultas de pago (ni llamadas a Monid). Los resultados anteriores se conservan cuando falta el backend; no se asignan posiciones sin evidencia.
+
+Para actualizar noticias y medios automáticamente, configura `MONID_API_KEY` como secreto del servicio de Northflank (nunca como variable Vite ni en el repositorio). La búsqueda X usa exclusivamente `sft /free/x/search`, limitada a los perfiles públicos del club y AFJ. La indexación no representa una cronología completa; los fallos conservan la última publicación y los enlaces oficiales. El backend verifica el coste cero antes de cada ejecución con `maxCost: 0` y no utiliza reintentos de pago. La configuración de YouTube/TikTok y el monitor de ligas siguen siendo opcionales.

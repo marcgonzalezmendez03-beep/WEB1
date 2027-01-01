@@ -3,6 +3,8 @@ import asyncio
 import hashlib
 import hmac
 import html
+import json
+from pathlib import Path
 import os
 import re
 import time
@@ -22,6 +24,7 @@ FREE = {
     "fetch": ("tinyfish", "/free/fetch"),
     "youtube": ("sft", "/free/youtube/channel-videos"),
     "tiktok": ("sft", "/free/tiktok/videos"),
+    "xnews": ("sft", "/free/x/search"),
 }
 SOURCES = {
     "AFJ": "https://www.eafcstats.es/competitions/259",
@@ -54,6 +57,7 @@ def free_price(meta, provider, endpoint):
     return (
         meta.get("provider") == provider and meta.get("endpoint") == endpoint
         and "free" in meta.get("tags", []) and not meta.get("byok")
+        and meta.get("credentialSource") != "workspace"
         and isinstance(price, dict) and price.get("type") in ("PER_CALL", "PER_RESULT")
         and zero_money(price.get("amount"))
         and ("flatFee" not in price or zero_money(price["flatFee"]))
@@ -99,7 +103,7 @@ async def run_free(kind, input_data):
                 raise MonidError("Respuesta de Monid no válida.")
             await asyncio.sleep(2)
             run = await call(client, "GET", "/v1/runs/" + run_id, headers={"Prefer": "wait=5"})
-        if run.get("byok") or ("cost" in run and not zero_money(run["cost"])):
+        if run.get("byok") or run.get("credentialSource") == "workspace" or ("cost" in run and not zero_money(run["cost"])):
             _halted = True
             raise MonidError("Integración detenida: coste cero no confirmado.")
         response = run.get("providerResponse") or {}
@@ -215,10 +219,100 @@ async def monitor_refresh():
             _state[name] = {**previous, "status": "error", "message": str(exc)}
 
 
+# Fixed public accounts already linked on the club website. The free endpoint
+# uses Google X indexes, not a complete or chronologically ordered timeline.
+NEWS_ACCOUNTS = {
+    "LosIntocablesFC": "site:x.com/LosIntocablesFC/status Los Intocables FC",
+    "AFJSpain": "site:x.com/AFJSpain/status AFJ Spain Clubes Pro",
+}
+NEWS_TTL = 3600
+
+def news_items(raw, handle):
+    posts=items(raw,"posts","tweets")
+    if posts is None:
+        raise MonidError("Formato de publicaciones X no reconocido.")
+    result=[]
+    seen=set()
+    for post in posts:
+        url=safe_url(post.get("url"),["x.com","twitter.com"])
+        author=post.get("author")
+        actual=author.get("handle") if isinstance(author,dict) else author
+        if not isinstance(actual,str) or actual.lstrip("@").casefold()!=handle.casefold():
+            continue
+        if not url:continue
+        parsed=urlsplit(url)
+        path=re.fullmatch(r"/([A-Za-z0-9_]{1,15})/status/([0-9]{5,30})/?",parsed.path)
+        if not path or path[1].casefold()!=handle.casefold() or path[2] in seen:
+            continue
+        raw_date=post.get("postedAt")
+        try:
+            dt=datetime.fromisoformat(str(raw_date).replace("Z","+00:00"))
+            if dt.tzinfo is None:continue
+        except (ValueError,TypeError):
+            continue
+        text=post.get("text")
+        if not isinstance(text,str):continue
+        clean=" ".join(re.sub(r"https?://\S+","",text).split())
+        if not clean:continue
+        # Show short excerpts with direct source, never an entire long post.
+        words=clean.split()
+        preview=" ".join(words[:18])[:145]
+        if len(preview)<len(clean):preview=preview.rstrip()+"…"
+        seen.add(path[2])
+        result.append({"id":path[2],"url":"https://x.com/"+handle+"/status/"+path[2],
+                       "author":handle,"text":preview,"posted_at":dt.isoformat(),"source":"Monid · X"})
+    return sorted(result,key=lambda x:x["posted_at"],reverse=True)[:6]
+
+def initial_news():
+    try:
+        seed=json.loads((Path(__file__).parent/"data"/"monid_news_seed.json").read_text(encoding="utf-8"))
+        return seed if isinstance(seed.get("sources"),dict) else {}
+    except (OSError,ValueError,TypeError,AttributeError):
+        return {}
+
+def public_news():
+    seed=initial_news()
+    sources={}
+    for handle in NEWS_ACCOUNTS:
+        initial=seed.get("sources",{}).get(handle,{})
+        state=_state.get("news:"+handle) or initial
+        sources[handle]={"status":state.get("status","pending"),
+                         "updated_at":state.get("updated_at") or seed.get("checked_at"),
+                         "items":state.get("items",[])[:6],
+                         "url":"https://x.com/"+handle}
+    return {"sources":sources,"configured":configured(),"cost_limit":0,"coverage":"indexed_search"}
+
+async def news_refresh():
+    for handle,query in NEWS_ACCOUNTS.items():
+        key="news:"+handle
+        previous=_state.get(key) or initial_news().get("sources",{}).get(handle,{})
+        try:
+            raw=await cached("xnews",handle,{"body":{"query":query,"limit":10}},ttl=NEWS_TTL)
+            entries=news_items(raw,handle)
+            if not entries:
+                raise MonidError("No hay publicaciones indexadas confirmadas.")
+            _state[key]={"status":"ok","items":entries,"updated_at":_cache.get(("xnews",handle),(None,None,now()))[2]}
+        except MonidError:
+            _state[key]={**previous,"status":"cached" if previous.get("items") else "unavailable"}
+            if not _state[key].get("updated_at") and previous.get("items"):
+                _state[key]["updated_at"]=initial_news().get("checked_at")
+
+def public_monitor():
+    return {name:{"url":url,"status":_state.get(name,{}).get("status","pending"),
+                  "updated_at":_state.get(name,{}).get("updated_at"),
+                  "last_change":_state.get(name,{}).get("last_change")}
+            for name,url in SOURCES.items()}
+
+def public_media():
+    return {k:{"status":_state.get(k,{}).get("status","pending"),
+               "updated_at":_state.get(k,{}).get("updated_at"),
+               "items":_state.get(k,{}).get("items",[])[:4]} for k in ("youtube","tiktok")}
+
 async def periodic():
     while True:
         if configured():
             try:
+                await news_refresh()
                 await media_refresh()
                 await monitor_refresh()
             except Exception:
@@ -268,6 +362,10 @@ def dashboard(request, results=None, message="", rival=""):
     body = '<h1>Monid · Centro de datos</h1><p>' + esc(status) + ' · límite 0 USD</p><p><a href="/admin">Volver al panel</a> · <a href="/?page=media">Media Hub</a></p>'
     if message:
         body += '<article role="status">' + esc(message) + '</article>'
+    body += '<article><h2>Noticias del club</h2><p>Consulta gratuita de publicaciones públicas indexadas en X. No representa una cronología completa.</p>'+form+'<button name="action" value="news">Actualizar noticias</button></form>'
+    for account,source in public_news()["sources"].items():
+        body+='<p><strong>@'+esc(account)+'</strong> · '+esc(source["status"])+' · '+str(len(source["items"]))+' referencias</p>'
+    body+='</article>'
     body += '<article><h2>Scouting de rivales</h2><p>Resultados de búsqueda, no estadísticas oficiales verificadas.</p>' + form + '<input name="rival" maxlength="80" required placeholder="Nombre del club" value="'+esc(rival[:80])+'"><button name="action" value="search">Buscar</button></form>'
     for item in results or []:
         url = safe_url(item.get("url"), ["eafcstats.es", "virtualprogaming.com", "spotxi.app", "proclubs.ea.com"])
@@ -301,6 +399,9 @@ async def admin_monid_post(request: Request):
     if not configured():
         return dashboard(request, message="Configura la clave de Monid en el servidor.")
     try:
+        if form.get("action") == "news":
+            await news_refresh()
+            return dashboard(request,message="Consulta de noticias finalizada (0 USD).")
         if form.get("action") == "monitor":
             await monitor_refresh()
             return dashboard(request)
