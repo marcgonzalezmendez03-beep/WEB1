@@ -270,7 +270,7 @@ def panel(req:Request):
         rows=c.execute("SELECT * FROM matches ORDER BY played_at DESC").fetchall()
     pending=sum(not r["league"] for r in rows)
     parts=['<div class="admin-intro"><div><h1>Panel de control</h1><p>Gestiona la actividad y las competiciones del club.</p></div><a class="admin-out" href="/admin/logout">Cerrar sesión ↗</a></div>',
-        '<div class="admin-actions"><a class="admin-tile" href="/admin/capitanes"><span class="tag">ACCESOS / EA</span><strong>Usuarios y clubes</strong><p>Capitanes, aprobaciones y equipos vinculados.</p><span>Gestionar usuarios →</span></a><a class="admin-tile" href="/admin/relampagos"><span class="tag">COMPETICIONES</span><strong>Relámpagos</strong><p>Importa equipos, sortea cruces y gestiona resultados.</p><span>Gestionar torneos →</span></a><a class="admin-tile" href="/admin/roster"><span class="tag">PRIMER EQUIPO</span><strong>Plantilla</strong><p>Jugadores, dorsales, posiciones y retratos.</p><span>Gestionar plantilla →</span></a><a class="admin-tile" href="#partidos" onclick="document.getElementById(&quot;partidos&quot;).open=true"><span class="tag">FC 27 / RESULTADOS</span><strong>Partidos</strong><p>'+str(len(rows))+' importados · '+str(pending)+' sin clasificar</p><span>Consultar partidos →</span></a></div>',
+        '<div class="admin-actions"><a class="admin-tile" href="/admin/monid"><span class="tag">MONID · 0 USD</span><strong>Centro de datos</strong><p>Scouting, fuentes de competición y redes sociales.</p><span>Consultar datos →</span></a><a class="admin-tile" href="/admin/capitanes"><span class="tag">ACCESOS / EA</span><strong>Usuarios y clubes</strong><p>Capitanes, aprobaciones y equipos vinculados.</p><span>Gestionar usuarios →</span></a><a class="admin-tile" href="/admin/relampagos"><span class="tag">COMPETICIONES</span><strong>Relámpagos</strong><p>Importa equipos, sortea cruces y gestiona resultados.</p><span>Gestionar torneos →</span></a><a class="admin-tile" href="/admin/roster"><span class="tag">PRIMER EQUIPO</span><strong>Plantilla</strong><p>Jugadores, dorsales, posiciones y retratos.</p><span>Gestionar plantilla →</span></a><a class="admin-tile" href="#partidos" onclick="document.getElementById(&quot;partidos&quot;).open=true"><span class="tag">FC 27 / RESULTADOS</span><strong>Partidos</strong><p>'+str(len(rows))+' importados · '+str(pending)+' sin clasificar</p><span>Consultar partidos →</span></a></div>',
         '<details class="admin-fold" id="partidos"><summary><div><strong>Partidos importados</strong><small>Consulta y corrige la competición de cada encuentro.</small></div><span class="admin-count">'+str(len(rows))+' partidos</span></summary><div class="admin-fold-body"><p class="admin-note">Clasificación automática por rival y horario de Madrid. Los cambios manuales se respetan.</p><div class="admin-tools"><form method="post" action="/admin/refresh"><button>Actualizar partidos FC 27</button></form><a href="/api/matches/import/status">Estado de importación ↗</a></div><div class="admin-toolbar"><input id="match-search" type="search" placeholder="Buscar rival…" aria-label="Buscar rival"><select id="match-league" aria-label="Filtrar por liga"><option value="all">Todas las ligas</option><option value="">Sin clasificar</option>'+''.join('<option value="'+k+'">'+v+'</option>' for k,v in LEAGUES.items())+'</select></div><small id="match-count"></small>']
     for r in rows:
         origin={"name":"Automática: rival","name_time":"Automática: rival y hora","time_only":"Provisional: solo horario","manual":"Manual","reference":"Referencia de competición"}.get(r["league_origin"],"Guardada" if r["league"] else "Pendiente")
@@ -399,8 +399,9 @@ async def register(req:Request):
     return resp
 @router.get("/api/auth/me")
 def current_user(req:Request):
-    username=session_user(req)
-    return {"logged_in":bool(username),"username":username,"is_admin":username=="admin" and authorized(req)}
+    is_admin=authorized(req)
+    username="admin" if is_admin else session_user(req)
+    return {"logged_in":bool(username),"username":username,"is_admin":is_admin}
 @router.get("/logout")
 def user_logout():
     resp=RedirectResponse("/",status_code=303)
@@ -547,3 +548,4 @@ async def roster_remove(req:Request):
         if not any(p[2]==number for p in players): raise HTTPException(404,"Jugador no encontrado")
         c.execute("UPDATE roster_state SET players=? WHERE id=1",(json.dumps([p for p in players if p[2]!=number]),))
     return RedirectResponse("/admin/roster",status_code=303)
+
