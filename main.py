@@ -40,6 +40,8 @@ async def lifespan(app):
     career_task = asyncio.create_task(periodic_career())
     captain_task = asyncio.create_task(captain_periodic())
     monid_task = asyncio.create_task(monid_periodic())
+    from draft_bridge import periodic as draft_periodic, engine as draft_engine
+    draft_task = asyncio.create_task(draft_periodic())
     try:
         yield
     finally:
@@ -48,7 +50,9 @@ async def lifespan(app):
         career_task.cancel()
         captain_task.cancel()
         monid_task.cancel()
-        await asyncio.gather(task, match_task, career_task, captain_task, monid_task, return_exceptions=True)
+        draft_task.cancel()
+        await asyncio.gather(task, match_task, career_task, captain_task, monid_task, draft_task, return_exceptions=True)
+        await asyncio.to_thread(draft_engine.close)
 
 app = FastAPI(title="Los Intocables FC 27", lifespan=lifespan)
 from twitch_import import router as twitch_router

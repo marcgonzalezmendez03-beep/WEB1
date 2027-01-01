@@ -17,6 +17,9 @@ COPY data ./data
 COPY --from=frontend /app/dist ./dist
 EXPOSE 8000
 COPY --from=deno /deno /usr/local/bin/deno
+COPY --from=frontend /usr/local/bin/node /usr/local/bin/node
+COPY draft_server/ ./draft_server/
+RUN node -e "require('node:sqlite')"
 COPY discord-musica/ ./discord-musica/
 COPY start.sh ./
 RUN useradd --create-home music && pip install --no-cache-dir -r discord-musica/requirements.txt && pip check && deno --version && python discord-musica/prueba.py && sh -n start.sh

@@ -1,58 +1,80 @@
-"""Regression tests for the existing Draft database bridge, without real writes."""
+"""Exercise the local engine and API using a private disposable database."""
+import os
+import tempfile
+import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
-import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from draft_bridge import router, DEFAULT_ORIGIN
+from admin_panel import signature
+from draft_bridge import router, engine, SESSION_COOKIE
 
-class DraftBridgeTests(unittest.TestCase):
+class NativeDraftTests(unittest.TestCase):
     def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = Path(self.tmp.name) / "draft.sqlite"
+        self.env = patch.dict(os.environ, {"DRAFT_LOCAL_DB_PATH": str(self.db), "REQUIRE_POSTGRES": "0", "DATABASE_URL": "", "POSTGRES_URI": "", "NF_INTOCABLES_DB_POSTGRES_URI": ""})
+        self.env.start()
+        engine.close()
         app = FastAPI()
         app.include_router(router)
         self.client = TestClient(app, base_url="https://club.test")
-        self.sent = []
-        self.original_async_client = httpx.AsyncClient
+        self.admin = TestClient(app, base_url="https://club.test")
+        stamp = str(int(time.time()+600))
+        self.admin.cookies.set("intocables_admin", stamp+"."+signature(stamp), domain="club.test", path="/")
 
-    def upstream(self, req):
-        self.sent.append(req)
-        return httpx.Response(200, json={"role":"player"}, headers=[
-            ("content-type","application/json"),
-            ("set-cookie","li_session=abc.123; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=86400"),
-            ("set-cookie","intocables_admin=bad; Path=/; Max-Age=86400"),
-        ])
+    def tearDown(self):
+        engine.close()
+        self.env.stop()
+        self.tmp.cleanup()
 
-    def client_factory(self, **kw):
-        return self.original_async_client(transport=httpx.MockTransport(self.upstream), **kw)
+    def post(self, client, path, data):
+        return client.post("/draft/api/"+path, json=data, headers={"Origin":"https://club.test"})
 
-    def test_isolated_credentials_and_query(self):
-        with patch("draft_bridge.httpx.AsyncClient", side_effect=self.client_factory):
-            r=self.client.get("/draft/api/admin/accounts?q=example", headers={
-                "Cookie":"intocables_user=private; li_session=allowed; intocables_admin=private"})
-        self.assertEqual(r.status_code,200)
-        self.assertEqual(str(self.sent[0].url),DEFAULT_ORIGIN+"/api/admin/accounts?q=example")
-        self.assertEqual(self.sent[0].headers.get("cookie"),"li_session=allowed")
-        self.assertIn("Path=/draft",r.headers["set-cookie"])
-        self.assertNotIn("intocables_admin",r.headers["set-cookie"])
-        self.assertIn("HttpOnly",r.headers["set-cookie"])
+    def test_persistent_real_draft(self):
+        state = self.client.get("/draft/api/state")
+        self.assertEqual(state.status_code, 200, state.text)
+        self.assertEqual(state.json()["players"], [])
+        self.assertEqual(state.json()["status"], "closed")
+        self.assertEqual(self.client.get("/draft/api/session").json()["role"], "guest")
+        self.assertEqual(self.admin.get("/draft/api/session").json()["role"], "admin")
+        self.assertIn(self.post(self.client, "action", {"type":"open"}).status_code, (400,403))
+        opened = self.post(self.admin, "action", {"type":"open"})
+        self.assertEqual(opened.status_code, 200, opened.text)
+        registration = self.post(self.client, "account/register", {"name":"FixturePlayer","password":"test-password","chatName":"test_chat","ageConfirmed":True})
+        self.assertEqual(registration.status_code, 200, registration.text)
+        self.assertIn(SESSION_COOKIE, registration.headers["set-cookie"])
+        self.assertIn("HttpOnly", registration.headers["set-cookie"])
+        self.assertEqual(self.client.get("/draft/api/session").json()["role"], "player")
+        joined = self.post(self.client,"action",{"type":"join","positions":["MC","DFC"]})
+        self.assertEqual(joined.status_code, 200, joined.text)
+        self.assertEqual(self.client.get("/draft/api/state").json()["players"][0]["name"], "FixturePlayer")
+        wallet = self.client.get("/draft/api/intos")
+        self.assertEqual(wallet.status_code, 200, wallet.text)
+        self.assertIsInstance(wallet.json()["balance"], int)
+        account_list = self.admin.get("/draft/api/admin/intos")
+        self.assertEqual(account_list.status_code, 200, account_list.text)
+        self.assertEqual(self.client.get("/draft/api/admin/intos").status_code, 403)
+        self.assertTrue(self.db.is_file())
+        # Stop and restart the entire local engine; account, cookie, player and wallet survive.
+        engine.close()
+        self.assertEqual(self.client.get("/draft/api/session").json()["role"], "player")
+        self.assertEqual(self.client.get("/draft/api/state").json()["players"][0]["name"], "FixturePlayer")
+        self.assertEqual(self.client.get("/draft/api/intos").json()["balance"], wallet.json()["balance"])
+        self.assertEqual(self.post(self.client,"account/logout",{}).status_code,200)
+        self.assertEqual(self.client.get("/draft/api/session").json()["role"], "guest")
 
-    def test_post_rejects_cross_origin_and_preserves_original_route(self):
-        with patch("draft_bridge.httpx.AsyncClient", side_effect=self.client_factory):
-            r=self.client.post("/draft/api/action",json={"type":"join"},headers={"Origin":"https://evil.test"})
-            self.assertEqual(r.status_code,403)
-            self.assertFalse(self.sent)
-            r=self.client.post("/draft/api/action",json={"type":"join"},headers={"Origin":"https://club.test"})
-        self.assertEqual(r.status_code,200)
-        self.assertEqual(self.sent[0].headers["origin"],DEFAULT_ORIGIN)
-        self.assertEqual(self.sent[0].content,b'{"type":"join"}')
+    def test_demo_separation_and_security(self):
+        demo=self.client.get("/draft/demo/api/state")
+        self.assertEqual(demo.status_code, 200, demo.text)
+        self.assertEqual(len(demo.json()["players"]),30)
+        self.assertEqual(self.client.get("/draft/api/state").json()["players"],[])
+        self.assertEqual(self.client.get("/draft/demo/api/intos").status_code,404)
+        self.assertEqual(self.client.get("/draft/api/unlisted").status_code,404)
+        self.assertEqual(self.admin.post("/draft/api/action",json={"type":"open"},headers={"Origin":"https://evil.test"}).status_code,403)
+        self.assertEqual(self.client.get("/draft/api/session",headers={"Cookie":"li_session="+"a"*64,"Authorization":"Bearer bogus"}).json()["role"],"guest")
+        self.assertEqual(self.client.post("/draft/api/twitch/eventsub",json={}).status_code,503)
 
-    def test_deny_arbitrary_routes_and_separate_demo(self):
-        with patch("draft_bridge.httpx.AsyncClient", side_effect=self.client_factory):
-            self.assertEqual(self.client.get("/draft/api/unlisted").status_code,404)
-            self.assertEqual(self.client.get("/draft/demo/api/intos").status_code,404)
-            self.assertFalse(self.sent)
-            self.assertEqual(self.client.get("/draft/demo/api/state").status_code,200)
-            self.assertEqual(str(self.sent[0].url),DEFAULT_ORIGIN+"/demo/api/state")
-
-if __name__=="__main__":
+if __name__ == "__main__":
     unittest.main()
