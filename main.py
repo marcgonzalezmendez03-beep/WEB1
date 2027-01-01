@@ -59,6 +59,8 @@ app.include_router(editorial_router)
 app.include_router(lightning_router)
 app.include_router(captain_router)
 app.include_router(monid_router)
+from draft_bridge import router as draft_router
+app.include_router(draft_router)
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / 'data'
 COMPETITIONS = [

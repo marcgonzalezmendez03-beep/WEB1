@@ -46,8 +46,8 @@ function Status({state,checked}:{state:string;checked:Date|null}){
 function Form({matches}:{matches:PlayedMatch[]}){
  return <div className="cp-form" aria-label="Últimos cinco resultados">{matches.slice(0,5).map(m=><span className={'cp-outcome cp-'+result(m)} title={outcome(m)+' contra '+m.opponent+' · '+scoreLabel(m)+' · '+fullDate(m.played_at)} key={m.id}>{result(m)}</span>)}</div>
 }
-function MatchRows({matches,onMatches}:{matches:PlayedMatch[];onMatches:()=>void}){
- return <><div className="cp-results">{matches.slice(0,5).map(m=><div className="cp-match" key={m.id}><span className={'cp-outcome cp-'+result(m)} title={outcome(m)}>{result(m)}</span><div><b>{m.opponent}</b><small>{date(m.played_at)} · {leagueNames[m.league||'unassigned']||m.league}</small></div><strong>{scoreLabel(m)}</strong></div>)}</div><button className="cp-link" onClick={onMatches}>Ver todos los partidos →</button></>
+function MatchRows({matches,onMatches,limit=5}:{matches:PlayedMatch[];onMatches:()=>void;limit?:number}){
+ return <><div className="cp-results">{matches.slice(0,limit).map(m=><div className="cp-match" key={m.id}><span className={'cp-outcome cp-'+result(m)} title={outcome(m)}>{result(m)}</span><div><b>{m.opponent}</b><small>{date(m.played_at)} · {leagueNames[m.league||'unassigned']||m.league}</small></div><strong>{scoreLabel(m)}</strong></div>)}</div><button className="cp-link" onClick={onMatches}>Ver todos los partidos →</button></>
 }
 function KPIs({summary,compact=false}:{summary:ReturnType<typeof summarize>;compact?:boolean}){
  const s=summary,has=s.done.length>0;
@@ -56,7 +56,7 @@ function KPIs({summary,compact=false}:{summary:ReturnType<typeof summarize>;comp
 }
 export function HomePerformance({onOpen,onMatches}:{onOpen:()=>void;onMatches:()=>void}){
  const {matches,state,checked}=useClubArchive();const s=useMemo(()=>summarize(matches),[matches]);
- return <section className="cp cp-home"><header className="cp-header"><div><h2>El pulso del club</h2><p className="cp-muted">Rendimiento del historial registrado</p></div><button className="cp-primary" onClick={onOpen}>Centro de rendimiento →</button></header>{state==='ready'||state==='stale'?<div className="cp-homegrid"><div><KPIs summary={s} compact/>{s.done.length>0&&<div className="cp-homeform"><span>Últimos 5 por fecha</span><Form matches={s.done}/></div>}<Status state={state} checked={checked}/></div><div><h3>Últimos resultados</h3>{s.done.length?<MatchRows matches={s.done} onMatches={onMatches}/>:<p className="cp-muted">No hay marcadores registrados.</p>}</div></div>:<Status state={state} checked={checked}/>}</section>
+ return <section className="cp cp-home"><header className="cp-header"><div><h2>El pulso del club</h2><p className="cp-muted">Rendimiento del historial registrado</p></div><button className="cp-primary" onClick={onOpen}>Centro de rendimiento →</button></header>{state==='ready'||state==='stale'?<div className="cp-homegrid"><div><KPIs summary={s} compact/>{s.done.length>0&&<div className="cp-homeform"><span>Últimos 5 por fecha</span><Form matches={s.done}/></div>}<Status state={state} checked={checked}/></div><div><h3>Últimos resultados</h3>{s.done.length?<MatchRows matches={s.done} onMatches={onMatches} limit={3}/>:<p className="cp-muted">No hay marcadores registrados.</p>}</div></div>:<Status state={state} checked={checked}/>}</section>
 }
 function GoalTrend({matches}:{matches:PlayedMatch[]}){
  const rows=matches.slice(0,12).reverse();
