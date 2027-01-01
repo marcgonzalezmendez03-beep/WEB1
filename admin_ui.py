@@ -10,6 +10,7 @@ NAV = (
     ("roster", "/admin/roster", "Plantilla"),
     ("news", "/admin/news", "Noticias"),
     ("media", "/?admin_view=media", "Media Hub"),
+    ("monid", "/admin/monid", "Scouting y monitor"),
     ("season", "/?admin_view=season", "Season Reveal"),
     ("overlays", "/?admin_view=overlays", "Stream Overlays"),
 )

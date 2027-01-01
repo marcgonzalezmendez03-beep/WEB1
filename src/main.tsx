@@ -1,3 +1,4 @@
+import {MonidMedia, mediaHubStyle} from './MonidMedia';
 import {ClubRadio} from './ClubRadio';
 import {PlayerAchievements} from './PlayerAchievements';
 import {ClubPerformance,HomePerformance,PlayerProgress} from './ClubPerformance';
@@ -398,12 +399,18 @@ function LiveControlRoom({output=false}:{output?:boolean}){
 }
 
 function MediaHub({players,competitions}:{players:string[][];competitions:import('react').ComponentProps<typeof BroadcastStudio>['competitions']}){
- const [tab,setTab]=useState(new URLSearchParams(location.search).get('studio')==='3d'?'studio3d':'clips');
+ const [tab,setTab]=useState(new URLSearchParams(location.search).get('studio')==='3d'?'studio3d':'social');
  const [studioOpened,setStudioOpened]=useState(tab==='studio3d');
  const compact=tab==='studio3d';
- const tabs=[['studio3d','Nuevo','Estudio 3D','Equipaciones y vídeos 4K'],['clips','01','Clip Studio','Edición de vídeo y detección de goles'],['broadcast','02','Broadcast','Previas y alineaciones animadas'],['season','03','Season Reveal','Presentación oficial de plantilla'],['graphics','04','Media Studio','Diseños para redes sociales'],['twitch','05','Twitch','Archivo de directos'],['live','06','Live Control Room','Realización OBS']];
- return <section><div style={{background:'linear-gradient(125deg,#101117,#30261b)',border:'1px solid #d4ad6555',borderRadius:18,padding:compact?12:24,marginBottom:compact?8:20}}>{!compact&&<><div style={{color:'#d4ad65',letterSpacing:4,fontSize:12}}>LOS INTOCABLES FC / CREATIVE DEPARTMENT</div><h2 style={{fontSize:'clamp(28px,5vw,52px)',margin:'12px 0'}}>MEDIA HUB</h2><p>Producción audiovisual y comunicación oficial del club.</p></>}<div aria-label="Herramientas Media Hub" style={{display:'grid',gridTemplateColumns:compact?'repeat(auto-fit,minmax(104px,1fr))':'repeat(auto-fit,minmax(150px,1fr))',gap:compact?6:10}}>{tabs.map(([id,n,title,desc])=><button type="button" key={id} aria-pressed={tab===id} onClick={()=>{if(id==='studio3d')setStudioOpened(true);setTab(id)}} style={{textAlign:'left',padding:compact?10:14,borderRadius:10,border:'1px solid '+(tab===id?'#d4ad65':'#ffffff22'),background:tab===id?'#d4ad6522':'#101117',color:'white'}}>{!compact&&<small style={{color:'#d4ad65'}}>{n}</small>}<strong style={{display:'block',margin:compact?0:'8px 0'}}>{title}</strong>{!compact&&<small>{desc}</small>}</button>)}</div></div>{tabs.map(([id])=><div key={id} hidden={tab!==id}>{id==='studio3d'?(studioOpened?<Suspense fallback={<p role="status">Cargando estudio 3D…</p>}><Studio3D players={players} active={compact}/></Suspense>:null):id==='clips'?<ClipEditor/>:id==='broadcast'?<BroadcastStudio players={players} competitions={competitions}/>:id==='season'?<SeasonReveal players={players}/>:id==='graphics'?<MediaStudio players={players}/>:id==='live'?<LiveControlRoom/>:<VideosClips/>}</div>)}</section>
+ const tabs=[['social','Publicaciones','Sincronización automática'],['studio3d','Estudio 3D','Equipaciones y vídeos 4K'],['clips','Clip Studio','Edición y detección de goles'],['broadcast','Broadcast','Previas y alineaciones'],['season','Season Reveal','Presentación de plantilla'],['graphics','Media Studio','Diseños para redes'],['twitch','Twitch','Archivo de directos'],['live','Live Control Room','Realización OBS']];
+ return <section className="mh-shell"><style>{mediaHubStyle}</style>
+ {!compact&&<header className="mh-hero"><div><span className="mh-kicker">LOS INTOCABLES FC · ESTUDIO</span><h2>CREATIVE STUDIO</h2><p>Produce, edita y organiza el contenido oficial del club.</p></div><a href="/admin/monid" className="mh-action">Scouting y competiciones ↗</a></header>}
+ <nav aria-label="Herramientas Media Hub" className={'mh-tabs'+(compact?' mh-compact':'')}>{tabs.map(([id,title,desc])=><button type="button" key={id} onClick={()=>{if(id==='studio3d')setStudioOpened(true);setTab(id)}} aria-pressed={tab===id} className={tab===id?'mh-active':''}><strong>{title}</strong>{!compact&&<small>{desc}</small>}</button>)}</nav>
+ {tabs.map(([id])=><div key={id} hidden={tab!==id}>{id==='social'?<MonidMedia/>:id==='studio3d'?(studioOpened?<Suspense fallback={<p role="status">Cargando estudio 3D…</p>}><Studio3D players={players} active={compact}/></Suspense>:null):id==='clips'?<ClipEditor/>:id==='broadcast'?<BroadcastStudio players={players} competitions={competitions}/>:id==='season'?<SeasonReveal players={players}/>:id==='graphics'?<MediaStudio players={players}/>:id==='live'?<LiveControlRoom/>:<VideosClips/>}</div>)}
+ </section>
 }
+
+
 
 
 const clubDesign=`

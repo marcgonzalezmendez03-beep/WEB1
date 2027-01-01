@@ -41,3 +41,19 @@ Para habilitarlo, define `CLUB_RADIO_NAME` y `CLUB_RADIO_AUDIO_URL` con una fuen
 cuya reproducción en esta web esté expresamente autorizada. Se admite una ruta local
 o una URL HTTPS. No se incluye ninguna emisión comercial ni se retransmite audio
 mediante el servidor. No habilites Flaix FM sin el permiso y la fuente correspondientes.
+
+## Monid: integración privada, exclusivamente gratuita
+
+Desde el panel de administración, entra en **Centro de datos** para consultar scouting y monitorizar AFJ, VPG y Bronze Zero. En **Media Hub → Publicaciones**, consulta los últimos vídeos de tus cuentas oficiales. Las consultas automáticas se realizan cada 30 minutos, solo si Monid está configurado. No alteran los partidos, clasificaciones, importadores EA/VPG ni datos verificados.
+
+Configura estas variables **en el entorno del servicio FastAPI (Northflank/Render)**, nunca en GitHub ni en variables VITE:
+
+- `MONID_API_KEY`: clave dedicada, creada en https://app.monid.ai/access/api-keys (permisos mínimos para inspeccionar, ejecutar y consultar runs). Sin clave, el módulo permanece inactivo.
+- `MONID_YOUTUBE_CHANNEL`: handle o ID del canal oficial.
+- `MONID_TIKTOK_HANDLE`: usuario oficial de TikTok.
+
+Cada consulta verifica en tiempo real que el endpoint pertenece a una lista permitida con etiqueta free, importe USD 0 y sin credenciales propias del proveedor. El servidor envía maxCost=0 en todas las ejecuciones, no usa alternativas de pago y se desactiva si recibe una ejecución con coste no cero o credenciales propias. Como defensa adicional se recomienda fijar un límite de gasto de cero en Monid si está disponible y no asociar credenciales de proveedores a esta clave/workspace. Los límites de gratuidad son por workspace; al agotarse, la aplicación mostrará un error sin alternativa de pago. No hay claves ni llamadas directas a Monid en React.
+
+Los resultados públicos son informativos, no fuentes oficiales verificadas. Cambios del texto de una página pueden ser causados por elementos dinámicos y no confirman cambios de horario ni resultados. La caché y el historial de detección de cambios se conservan en memoria por proceso; tras reiniciar se establece una nueva referencia. El flujo requiere credenciales en el hosting y acceso de red a api.monid.ai.
+
+Pruebas del módulo (sin red ni gasto): `python -m unittest test_monid_free`.

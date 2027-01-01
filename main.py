@@ -10,6 +10,7 @@ import json
 from fastapi import FastAPI, Header, HTTPException, Request
 from sync import sync_one, SOURCES, SYNC_STATUS
 from admin_panel import router as admin_router, guard
+from monid_free import router as monid_router, periodic as monid_periodic
 from lightning import router as lightning_router
 from captains import router as captain_router, periodic as captain_periodic
 from fc27_importer import periodic_matches, sync_matches, STATUS as MATCH_IMPORT_STATUS
@@ -38,6 +39,7 @@ async def lifespan(app):
     match_task = asyncio.create_task(periodic_matches())
     career_task = asyncio.create_task(periodic_career())
     captain_task = asyncio.create_task(captain_periodic())
+    monid_task = asyncio.create_task(monid_periodic())
     try:
         yield
     finally:
@@ -45,7 +47,8 @@ async def lifespan(app):
         match_task.cancel()
         career_task.cancel()
         captain_task.cancel()
-        await asyncio.gather(task, match_task, career_task, captain_task, return_exceptions=True)
+        monid_task.cancel()
+        await asyncio.gather(task, match_task, career_task, captain_task, monid_task, return_exceptions=True)
 
 app = FastAPI(title="Los Intocables FC 27", lifespan=lifespan)
 from twitch_import import router as twitch_router
@@ -55,6 +58,7 @@ from editorial_news import router as editorial_router
 app.include_router(editorial_router)
 app.include_router(lightning_router)
 app.include_router(captain_router)
+app.include_router(monid_router)
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / 'data'
 COMPETITIONS = [
