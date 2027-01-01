@@ -1,0 +1,16 @@
+{
+  "checked_at": "2027-01-01",
+  "sources": {
+    "LosIntocablesFC": {"status": "unavailable", "items": []},
+    "AFJSpain": {"status": "cached", "items": [
+      {
+        "id": "2136097346517664105",
+        "url": "https://x.com/AFJSpain/status/2136097346517664105",
+        "author": "AFJSpain",
+        "text": "AFJ felicita las fiestas a sus clubes, jugadores y comunidad.",
+        "posted_at": "2026-12-24T13:51:08.000Z",
+        "source": "Monid · X"
+      }
+    ]}
+  }
+}

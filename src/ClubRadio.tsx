@@ -19,7 +19,7 @@ type RadioConfig = { name: string; url: string };
 export function ClubRadio() {
   const [config, setConfig] = useState<RadioConfig | null>(null);
   const [volume, setVolume] = useState(initialVolume);
-  const [collapsed, setCollapsed] = useState(() => getPreference(COLLAPSED_KEY) === '1');
+  const [collapsed, setCollapsed] = useState(() => getPreference(COLLAPSED_KEY) !== '0');
   const [state, setState] = useState<'stopped' | 'loading' | 'playing' | 'error'>('stopped');
   const audio = useRef<HTMLAudioElement>(null);
   const generation = useRef(0);

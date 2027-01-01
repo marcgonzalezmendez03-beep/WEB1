@@ -69,5 +69,34 @@ class MonidTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(client.post("/api/monid/media/refresh").status_code,403)
             self.assertEqual(client.get("/api/monid/media").status_code,200)
 
+class PublicNewsTests(unittest.TestCase):
+    def test_only_exact_author_and_valid_status(self):
+        post={"url":"https://x.com/AFJSpain/status/123456789",
+              "author":{"handle":"AFJSpain"},"text":"Publicación oficial https://example.com/a",
+              "postedAt":"2026-12-24T13:51:08Z"}
+        posts=[post,post,{**post,"author":{"handle":"other"}},
+               {**post,"url":"https://x.com/other/status/123456788"},
+               {**post,"url":"https://x.com/AFJSpain/status/123456790","postedAt":"unknown"}]
+        parsed=m.news_items({"posts":posts},"AFJSpain")
+        self.assertEqual(len(parsed),1)
+        self.assertEqual(parsed[0]["text"],"Publicación oficial")
+
+    def test_public_news_reads_cache_without_provider(self):
+        app=FastAPI();app.include_router(m.router)
+        with patch.object(m,"run_free",side_effect=AssertionError("Public route must not use Monid")):
+            response=TestClient(app).get("/api/monid/news")
+        self.assertEqual(response.status_code,200)
+        data=response.json()
+        self.assertEqual(data["cost_limit"],0)
+        self.assertIn("LosIntocablesFC",data["sources"])
+        self.assertEqual(data["coverage"],"indexed_search")
+
+    def test_x_metadata_requires_zero_price(self):
+        provider,endpoint=m.FREE["xnews"]
+        meta={"provider":provider,"endpoint":endpoint,"tags":["free"],"price":{"type":"PER_CALL","amount":{"value":0,"currency":"USD"}}}
+        self.assertTrue(m.free_price(meta,provider,endpoint))
+        self.assertFalse(m.free_price({**meta,"credentialSource":"workspace"},provider,endpoint))
+        self.assertFalse(m.free_price({**meta,"price":{"type":"PER_CALL","amount":{"value":0.001,"currency":"USD"}}},provider,endpoint))
+
 if __name__=="__main__":
     unittest.main()

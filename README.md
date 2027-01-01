@@ -57,3 +57,19 @@ Cada consulta verifica en tiempo real que el endpoint pertenece a una lista perm
 Los resultados públicos son informativos, no fuentes oficiales verificadas. Cambios del texto de una página pueden ser causados por elementos dinámicos y no confirman cambios de horario ni resultados. La caché y el historial de detección de cambios se conservan en memoria por proceso; tras reiniciar se establece una nueva referencia. El flujo requiere credenciales en el hosting y acceso de red a api.monid.ai.
 
 Pruebas del módulo (sin red ni gasto): `python -m unittest test_monid_free`.
+
+### Rediseño de la rama Northflank
+
+La versión de producción en la rama `northflank` conserva su base de datos PostgreSQL,
+sus partidos, clasificaciones, torneos, perfiles, logros, noticias editoriales, radio,
+OBS y Media Hub privado. La interfaz incluye navegación lateral con buscador,
+menú móvil, tarjetas de liga y enlaces de página compartibles (`/?page=relampagos`).
+Los overlays independientes mantienen sus URLs previas.
+
+La portada y Noticias muestran publicaciones públicas de X mediante la caché
+de `GET /api/monid/news` (sin consultas de proveedor desde visitantes). Únicamente
+se utiliza SFT `/free/x/search` con `maxCost:0`, comprobación del precio y los
+perfiles públicos de Los Intocables FC y AFJ. La indexación no es completa;
+se conserva la última consulta comprobada y los enlaces oficiales. El secreto
+`MONID_API_KEY` debe estar configurado únicamente en el servicio backend de Northflank
+para que se actualice la caché. No se modifican datos oficiales de competición.
