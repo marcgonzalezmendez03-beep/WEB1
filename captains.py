@@ -9,7 +9,7 @@ from urllib.request import Request as URLRequest, urlopen
 from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import RedirectResponse, JSONResponse
 from admin_panel import conn, guard, page, session_user, hash_password, signature, authorized
-from lightning import database, get_all, qualify, advance, result_version, admin_fixture_url, edit_result_form, report_styles, crest_placeholder, correct_result, clear_result, reconcile_qualification, reconcile_rounds
+from lightning import database, get_all, qualify, advance, result_version, admin_fixture_url, edit_result_form, report_styles, crest_placeholder, correct_result, clear_result, reconcile_qualification, reconcile_rounds, fixture_available
 router=APIRouter()
 TZ=ZoneInfo("Europe/Madrid")
 MAX_MANAGERS_PER_CLUB = 3
@@ -266,7 +266,7 @@ def lightning_crests(req:Request,tid:str):
 
 
 def tournament_phases(t):
-    return ([(-1,t["league"])] if "league" in t else [(0,t.get("rounds",[]))])+[(ci,cup["rounds"]) for ci,cup in enumerate(t.get("cups",[])) if not t.get("qualification_pending")]
+    return ([(-1,t["league"])] if "league" in t else [(0,t.get("rounds",[]))])+[(ci,cup["rounds"]) for ci,cup in enumerate(t.get("cups",[])) if not t.get("qualification_pending") or any(m.get("manual_teams") for day in cup["rounds"] for m in day)]
 
 
 @router.get("/api/relampagos/{tid}/report-access")
@@ -279,8 +279,8 @@ def report_access(req:Request,tid:str):
         if t.get("draft"):raise HTTPException(404)
         club=c.execute("SELECT club_id FROM captain_links WHERE username=? AND approved=1",(u,)).fetchone() if u and not admin else None
         teams={r[0] for r in c.execute("SELECT team FROM tournament_links WHERE tournament=? AND club_id=?",(tid,club[0]))} if club else set()
-    allowed=[f"{ci}/{r}/{i}" for ci,rounds in tournament_phases(t) for r,day in enumerate(rounds) for i,m in enumerate(day) if m.get("a") and m.get("b") and not m.get("bye") and (admin or (m.get("score") is None and not m.get("reset_review") and (m["a"] in teams or m["b"] in teams)))]
-    versions={f"{ci}/{r}/{i}":result_version(m) for ci,rounds in tournament_phases(t) for r,day in enumerate(rounds) for i,m in enumerate(day)} if admin else {}
+    allowed=[f"{ci}/{r}/{i}" for ci,rounds in tournament_phases(t) for r,day in enumerate(rounds) for i,m in enumerate(day) if fixture_available(t,ci,m) and m.get("a") and m.get("b") and not m.get("bye") and (admin or (m.get("score") is None and not m.get("reset_review") and (m["a"] in teams or m["b"] in teams)))]
+    versions={f"{ci}/{r}/{i}":result_version(m) for ci,rounds in tournament_phases(t) for r,day in enumerate(rounds) for i,m in enumerate(day) if fixture_available(t,ci,m)} if admin else {}
     return JSONResponse({"authenticated":bool(u),"admin":admin,"allowed":allowed,"versions":versions,"csrf":signature("captain-form:"+u) if allowed and u else None},headers={"Cache-Control":"no-store"})
 
 
@@ -326,11 +326,11 @@ def profile(req:Request,q:str=""):
     for t in get_all():
         if t.get("draft"):continue
         teams={a["team"] for a in assigned if a["tournament"]==t["id"]}
-        phases=([(-1,t["league"])] if "league" in t else [(0,t.get("rounds",[]))])+[(ci,cup["rounds"]) for ci,cup in enumerate(t.get("cups",[])) if not t.get("qualification_pending")]
+        phases=([(-1,t["league"])] if "league" in t else [(0,t.get("rounds",[]))])+[(ci,cup["rounds"]) for ci,cup in enumerate(t.get("cups",[])) if not t.get("qualification_pending") or any(m.get("manual_teams") for day in cup["rounds"] for m in day)]
         for ci,rounds in phases:
             for r,day in enumerate(rounds):
                 for i,m in enumerate(day):
-                    if m["a"] in teams or m["b"] in teams:
+                    if fixture_available(t,ci,m) and (m["a"] in teams or m["b"] in teams):
                         url=f'/relampagos/partido/{t["id"]}/{ci}/{r}/{i}'
                         s+='<p><a href="'+esc(url)+'">'+esc(m["a"])+" — "+esc(m["b"])+'</a> · '+esc(m["time"])+' · '+esc(m["score"] if m["score"] is not None else "Pendiente")+'</p>'
     return page(s+'</article>'+captain_crest_ui())
@@ -666,7 +666,7 @@ def lookup_options(snapshot,m,links,cache,now,deep=False):
     return ("choices" if result else "unavailable" if cache[a] is None or cache[b] is None else "not_found"),result,rows
 
 def sync_fixture(snapshot,m,links,cache,now,explicit=False,verify_existing=False,selected=None,locator=None):
-    if snapshot.get("draft") or not m.get("a") or not m.get("b") or m.get("bye"):return "changed"
+    if snapshot.get("draft") or (locator is not None and not fixture_available(snapshot,locator[0],m)) or not m.get("a") or not m.get("b") or m.get("bye"):return "changed"
     existing=m["score"] is not None
     if m.get("reset_review") and not explicit:return "changed"
     if existing and not verify_existing:return "already" if m.get("source")=="EA" else "changed"
@@ -706,7 +706,7 @@ def sync_fixture(snapshot,m,links,cache,now,explicit=False,verify_existing=False
         except (KeyError,IndexError):return "changed"
         current_links={x["team"]:x["club_id"] for x in c.execute("SELECT * FROM tournament_links WHERE tournament=?",(snapshot["id"],))}
         if current_links.get(m["a"])!=a or current_links.get(m["b"])!=b:return "changed"
-        if result_version(target)!=result_version(m):return "changed"
+        if not fixture_available(t,phase,target) or result_version(target)!=result_version(m):return "changed"
         if mid in used_ea_ids(c,target):return "used"
         if existing and target["score"]!=score:return "different"
         if phase!=-1 and score[0]==score[1] and not existing:return "tie"
@@ -733,6 +733,7 @@ def sync_once(only=None,verify_existing=False):
         for ci,rr in tournament_phases(snapshot):
             for r,day in enumerate(rr):
                 for i,m in enumerate(day):
+                    if not fixture_available(snapshot,ci,m):continue
                     if only and only!=(snapshot["id"],m["a"],m["b"],m["time"]):continue
                     if not only and (m.get("reset_review") or m["score"] is not None or not m["a"] or not m["b"]):continue
                     status=sync_fixture(snapshot,m,links,cache,now,explicit=bool(only),verify_existing=verify_existing and bool(only),locator=(ci,r,i))
@@ -757,9 +758,10 @@ def match_context(c,req,tid,cup,r,i):
     t=json.loads(row[0])
     if t.get("draft"):raise HTTPException(404)
     try:
-        if min(r,i)<0 or cup < -1 or (cup!=-1 and t.get("qualification_pending")):raise IndexError()
+        if min(r,i)<0 or cup < -1:raise IndexError()
         rounds=t["league"] if cup==-1 else (t["cups"][cup]["rounds"] if "league" in t else t["rounds"] if cup==0 else [])
         m=rounds[r][i]
+        if not fixture_available(t,cup,m):raise IndexError()
     except (IndexError,KeyError):raise HTTPException(404)
     links={x["team"]:x["club_id"] for x in c.execute("SELECT * FROM tournament_links WHERE tournament=?",(tid,))}
     u=session_user(req)

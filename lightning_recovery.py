@@ -10,7 +10,7 @@ from datetime import datetime
 from fastapi import Request, HTTPException
 from fastapi.responses import Response, RedirectResponse, HTMLResponse
 from PIL import Image, ImageDraw, ImageFont, PngImagePlugin
-from lightning import router, esc, form, fail, match, qualify, cup_sizes, standings, group_tables, all_matches, round_name, admin_tournament_url, creation_date_field
+from lightning import winner_pair, router, esc, form, fail, match, qualify, cup_sizes, standings, group_tables, all_matches, round_name, admin_tournament_url, creation_date_field
 from admin_panel import guard, page, signature
 
 LIMIT = 900_000
@@ -116,8 +116,11 @@ def validate(t, links):
             for i,m in enumerate(day):
                 need(m["a"] is None or m["a"] in teams,"Equipo local no válido.")
                 need(m["b"] is None or m["b"] in teams,"Equipo visitante no válido.")
-                if r:
-                    need((m["a"],m["b"])==(rounds[r-1][2*i]["winner"],rounds[r-1][2*i+1]["winner"]),"El cuadro no coincide con los ganadores.")
+                if m.get("manual_teams"):
+                    auto=m.get("automatic_slot")
+                    need(len(day)<=2 and m["a"] in teams and m["b"] in teams and m["a"]!=m["b"] and not m.get("bye") and isinstance(auto,dict) and set(auto)=={"a","b","bye"} and auto["a"] in [None,*teams] and auto["b"] in [None,*teams] and type(auto["bye"]) is bool,"Selección manual no válida.")
+                if r and not m.get("manual_teams"):
+                    need((m["a"],m["b"])==winner_pair(rounds,r,i),"El cuadro no coincide con los ganadores.")
                 if m["score"] is not None:
                     need(m["a"] and m["b"] and m["winner"] in (m["a"],m["b"]),"Falta el ganador de una eliminatoria.")
                     a,b=m["score"]

@@ -192,8 +192,8 @@ def group_tables(t):
     rows = standings(t)
     return [[x for x in rows if x["team"] in group] for group in t["groups"]]
 
-def qualify(t, plan=None):
-    if t["cups"] or any(m["score"] is None for day in t["league"] for m in day): return
+def qualify(t, plan=None, preview=False):
+    if t["cups"] or (not preview and any(m["score"] is None for day in t["league"] for m in day)): return
     ordered=[x["team"] for x in standings(t)]
     start=datetime.fromisoformat(t["date"]+"T"+t["start"])+timedelta(minutes=3*t["interval"])
     if t.get("groups"):
@@ -211,11 +211,19 @@ def qualify(t, plan=None):
         teams=ordered[offset:offset+n];offset+=n
         t["cups"].append(dict(name=name,teams=teams,rounds=make_bracket(teams,start,t["interval"])))
 
+def winner_pair(rounds,r,i):
+    a,b=rounds[r-1][2*i].get("winner"),rounds[r-1][2*i+1].get("winner")
+    return a,None if a is not None and a==b else b
+
+
 def advance(rounds):
     for r in range(1,len(rounds)):
         for i,m in enumerate(rounds[r]):
-            m["a"] = rounds[r-1][2*i]["winner"]
-            m["b"] = rounds[r-1][2*i+1]["winner"]
+            a,b=winner_pair(rounds,r,i)
+            if m.get("manual_teams"):
+                m["automatic_slot"]=dict(a=a,b=b,bye=False)
+            else:
+                m.update(a=a,b=b)
 
 def database():
     c=conn()
@@ -259,10 +267,41 @@ def creation_date_field(today=None):
 def round_name(n):
     return {1:"Final",2:"Semifinales",4:"Cuartos de final",8:"Octavos de final",16:"Dieciseisavos",32:"Ronda de 64",64:"Ronda de 128"}.get(n,"Ronda")
 
+def editable_round(rounds,r):
+    return 0<=r<len(rounds) and len(rounds[r]) in (1,2)
+
+
+def preview_cups(t):
+    """Build empty scheduled fixtures for pre-qualification manual selection."""
+    if t.get("cups"):return t["cups"]
+    preview=copy.deepcopy(t)
+    preview["cups"]=[]
+    qualify(preview,preview=True)
+    if not any(m["score"] is None for day in t["league"] for m in day):return preview["cups"]
+    for cup in preview["cups"]:
+        cup["teams"]=[]
+        for day in cup["rounds"]:
+            for m in day:m.update(a=None,b=None,winner=None,bye=False)
+    return preview["cups"]
+
+
+def fixture_available(t,cup,m):
+    return cup==-1 or not t.get("qualification_pending") or bool(m.get("manual_teams"))
+
+
+def public_cups(t):
+    cups=t.get("cups",[])
+    if not t.get("qualification_pending"):return cups
+    if not any(m.get("manual_teams") for cup in cups for day in cup["rounds"] for m in day):return []
+    # Expose only explicitly selected matches while automatic qualification is suspended.
+    return [{**cup,"teams":list(dict.fromkeys(team for day in cup["rounds"] for m in day if m.get("manual_teams") for team in (m["a"],m["b"]) if team)),
+             "rounds":[[m if m.get("manual_teams") else match(None,None,datetime.fromisoformat(m["time"])) for m in day] for day in cup["rounds"]]} for cup in cups]
+
+
 @router.get("/api/relampagos")
 def public_tournaments():
     from fastapi.responses import JSONResponse
-    return JSONResponse({"tournaments":[dict(t,cups=[] if t.get("qualification_pending") else t.get("cups",[]),standings=standings(t),group_standings=group_tables(t) if t.get("groups") else None,group_plan=group_plan(t)) if "league" in t else t for t in get_all() if not t.get("draft")]}, headers={"Cache-Control":"no-store, max-age=0"})
+    return JSONResponse({"tournaments":[dict(t,cups=public_cups(t),standings=standings(t),group_standings=group_tables(t) if t.get("groups") else None,group_plan=group_plan(t)) if "league" in t else t for t in get_all() if not t.get("draft")]}, headers={"Cache-Control":"no-store, max-age=0"})
 
 def can_draw_pending(t):
     return datetime.now(ZoneInfo("Europe/Madrid")) >= datetime.fromisoformat(t["date"]+"T23:30").replace(tzinfo=ZoneInfo("Europe/Madrid"))
@@ -328,13 +367,33 @@ def edit_result_form(t,m,r,i,cup,opened=False):
     return text+'<button>'+('Guardar corrección' if score is not None else 'Guardar resultado')+'</button></form></details>'
 
 
-def fixture(t,m,r,i,cup,focus="",sync=""):
+def edit_teams_form(t,m,r,i,cup,opened=False):
+    fields={"id":t["id"],"cup":cup,"round":r,"match":i,"version":result_version(m),
+            "csrf":signature("edit-lightning-teams:"+t["id"])}
+    manual=m.get("manual_teams")
+    out='<details class="lt-manual lt-edit-teams"'+(' open' if opened else '')+'><summary>Editar equipos'+(' · Manual' if manual else '')+'</summary>'
+    out+='<p class="admin-note">Selecciona cualquier equipo inscrito. El cruce manual prevalece sobre la clasificación automática. Si cambian los equipos de un partido con resultado, se guardará el anterior en el historial. Comprueba que no repites equipos en partidos simultáneos.</p>'
+    out+='<form method="post" action="/admin/relampagos/teams" onsubmit="return confirm(\'¿Confirmar equipos? Se recalcularán solo los cruces automáticos afectados.\')">'+fields_html(fields)
+    for side,label in (("a","Equipo local"),("b","Equipo visitante")):
+        out+='<label>'+label+' <select name="'+side+'" required><option value="">Selecciona un equipo</option>'
+        for team in t["teams"]:
+            out+='<option value="'+esc(team)+'"'+(' selected' if m.get(side)==team else '')+'>'+esc(team)+'</option>'
+        out+='</select></label>'
+    out+='<button name="mode" value="manual">Guardar equipos</button></form>'
+    if manual:
+        out+='<form method="post" action="/admin/relampagos/teams" onsubmit="return confirm(\'¿Restaurar el cruce automático?\')">'+fields_html(fields)+'<button name="mode" value="auto" style="background:#303644;color:#e8c479">Restaurar automático</button></form>'
+    return out+'</details>'
+
+
+def fixture(t,m,r,i,cup,focus="",sync="",editable=False,pending=False):
     from captains import SYNC_MESSAGES, reset_form, hidden
     fid=fixture_id(t["id"],cup,r,i)
     score=m["score"]
     text='<div class="admin-match lt-report" id="'+esc(fid)+'"><div class="lt-report-head"><div><strong>'+team_label(t,m["a"])+' — '+(team_label(t,m["b"]) if m["b"] else esc("Pase directo" if m["bye"] else "Pendiente"))+'</strong><small>'+esc(m["time"].replace("T"," "))+'</small></div><div class="score">'+(str(score[0])+' : '+str(score[1]) if score is not None else 'VS')+'<small>'+('En revisión' if m.get('reset_review') else 'EA verificado' if m.get('source')=='EA' else 'Manual' if score is not None else 'Pendiente')+'</small></div></div>'
     if m["winner"]:text+='<small>Clasifica: '+esc(m["winner"])+'</small>'
-    if m["a"] and m["b"] and not m.get("bye"):
+    if editable:
+        text+=edit_teams_form(t,m,r,i,cup,focus==fid)
+    if m["a"] and m["b"] and not m.get("bye") and not pending:
         fields={"id":t["id"],"cup":cup,"round":r,"match":i}
         url=f"/relampagos/partido/{t['id']}/{cup}/{r}/{i}"
         text+='<div class="lt-report-actions"><form method="post" action="'+esc(url)+'/buscar" data-sync>'+hidden("admin")+fields_html({"mode":"list","panel":"1"})+'<button>Buscar partidos EA</button></form>'+reset_form(t,m,r,i,cup,True)+'<a href="/admin/relampagos/historial?'+esc(urlencode(fields))+'">Historial</a><a href="/relampagos/partido/'+esc(t["id"])+'/'+str(cup)+'/'+str(r)+'/'+str(i)+'">Ver partido y estadísticas</a></div>'
@@ -420,6 +479,8 @@ async def rename_tournament_team(req:Request):
         for m in all_matches(t):
             for k in ("a","b","winner"):
                 if m.get(k)==old:m[k]=new
+            for k in ("a","b"):
+                if m.get("automatic_slot",{}).get(k)==old:m["automatic_slot"][k]=new
         c.execute("UPDATE tournament_links SET team=? WHERE tournament=? AND team=?",(new,t["id"],old))
         c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(t,ensure_ascii=False),t["id"]))
         c.commit()
@@ -517,21 +578,18 @@ def admin_tournaments(req:Request,focus:str="",sync:str="",torneo:str="",notice:
                     cup=group_destination(t,gi,i) if t.get("groups") else next((CUPS[j] for j in range(len(t["sizes"])) if i<sum(t["sizes"][:j+1])),"")
                     parts.append('<tr><td>'+str(i+1)+'</td><td>'+esc(x["team"])+'</td><td>'+str(x["pj"])+'</td><td>'+str(x["dg"])+'</td><td>'+str(x["pts"])+'</td><td>'+esc(cup)+'</td></tr>')
             parts.append('</tbody></table><p>Desempate: puntos, diferencia de goles, goles a favor, victorias y sorteo inicial.</p></div></details>')
-            cups=t["cups"]
-            if not cups and t.get("groups"):
-                for plan in group_plan(t):
-                    parts.append('<section style="margin-top:20px;padding:18px;border:1px solid #c5d3eb;border-radius:4px"><h3>'+esc(plan["name"])+'</h3><h4>'+("SEMIFINALES" if len(plan["pairs"])==2 else "FINAL")+'</h4><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">'+''.join('<div class="admin-match">'+esc(slot_label(a))+' — '+esc(slot_label(b))+'</div>' for a,b in plan["pairs"])+'</div>'+('<h4>FINAL</h4><div class="admin-match">Ganador semifinal 1 — Ganador semifinal 2</div>' if len(plan["pairs"])==2 else '')+'<p>Clasificación automática al completar las jornadas.</p></section>')
-            elif not cups:parts.append('<p>Las eliminatorias se generarán al completar todos los partidos de liga.</p>')
+            cups=t["cups"] or preview_cups(t)
+            if not t["cups"] or t.get("qualification_pending"):
+                parts.append('<p class="lt-sync-notice">Clasificación automática pendiente. Puedes asignar manualmente las semifinales y finales desde ahora.</p>')
+                if t.get("groups"):
+                    parts.append('<details class="admin-fold"><summary>Ver cruces automáticos previstos</summary><div class="admin-fold-body">'+''.join('<p><strong>'+esc(plan["name"])+'</strong><br>'+ '<br>'.join(esc(slot_label(a))+' — '+esc(slot_label(b)) for a,b in plan["pairs"])+'</p>' for plan in group_plan(t))+'</div></details>')
         else: cups=[dict(name="Eliminatoria",rounds=t["rounds"])]
-        if t.get("qualification_pending"):
-            parts.append('<p class="lt-sync-notice">Eliminatorias suspendidas hasta completar los resultados de grupos. Se conservarán los cruces no afectados.</p>')
-            cups=[]
         for c,cup in enumerate(cups):
             champion=cup["rounds"][-1][0]["winner"]
             parts.append('<details class="admin-fold" open><summary><strong>'+esc(cup["name"])+('</strong><small>Campeón: '+esc(champion) if champion else '</strong><small>Eliminatorias')+'</small></summary><div class="admin-fold-body">')
             for r,matches in enumerate(cup["rounds"]):
                 parts.append('<details class="admin-fold" open><summary><strong>'+round_name(len(matches))+'</strong></summary><div class="admin-fold-body">')
-                parts.extend(fixture(t,m,r,i,c,focus,sync) for i,m in enumerate(matches))
+                parts.extend(fixture(t,m,r,i,c,focus,sync,editable=editable_round(cup["rounds"],r),pending=("league" in t and (not t["cups"] or not fixture_available(t,c,m)))) for i,m in enumerate(matches))
                 parts.append('</div></details>')
             parts.append('</div></details>')
         parts.append('</div></details>')
@@ -866,7 +924,10 @@ def clear_result(c,t,cup,r,i,m,reason):
     m.update(score=None,winner=None,reset_review=True)
     clear_reports(c,t,cup,r,i)
 
-def reconcile_slot(c,t,cup,r,i,m,a,b,bye=False):
+def reconcile_slot(c,t,cup,r,i,m,a,b,bye=False,force=False):
+    if m.get("manual_teams") and not force:
+        m["automatic_slot"]=dict(a=a,b=b,bye=bye)
+        return
     if (m.get("a"),m.get("b"),bool(m.get("bye")))==(a,b,bye):return
     if m.get("score") is not None or m.get("ea_match_id") or has_reports(c,t["id"],cup,r,i):
         clear_result(c,t,cup,r,i,m,"Cambio de participantes")
@@ -879,7 +940,7 @@ def reconcile_slot(c,t,cup,r,i,m,a,b,bye=False):
 def reconcile_rounds(c,t,cup,rounds):
     for r in range(1,len(rounds)):
         for i,m in enumerate(rounds[r]):
-            reconcile_slot(c,t,cup,r,i,m,rounds[r-1][2*i].get("winner"),rounds[r-1][2*i+1].get("winner"))
+            reconcile_slot(c,t,cup,r,i,m,*winner_pair(rounds,r,i))
 
 def reconcile_qualification(c,t):
     """Suspend published brackets while a group result is missing; re-use unchanged matches."""
@@ -904,6 +965,7 @@ def reconcile_qualification(c,t):
             reconcile_slot(c,t,ci,0,i,current["rounds"][0][i],m["a"],m["b"],m.get("bye",False))
         reconcile_rounds(c,t,ci,current["rounds"])
     t.pop("qualification_pending",None)
+    t.pop("manual_prequalification",None)
 
 def correct_result(t,rounds,m,cup,r,i,a,b,tie,c):
     new_winner=None if cup==-1 else m["a"] if a>b or (a==b and tie=="a") else m["b"]
@@ -918,6 +980,58 @@ def correct_result(t,rounds,m,cup,r,i,a,b,tie,c):
     if cup==-1:reconcile_qualification(c,t)
     else:reconcile_rounds(c,t,cup,rounds)
     return True
+
+@router.post("/admin/relampagos/teams")
+async def update_knockout_teams(req:Request):
+    f=await form(req)
+    tid=f.get("id","")
+    if not hmac.compare_digest(f.get("csrf",""),signature("edit-lightning-teams:"+tid)):
+        raise HTTPException(403)
+    c=database()
+    try:
+        c.execute("BEGIN IMMEDIATE")
+        row=c.execute("SELECT payload FROM lightning_tournaments WHERE id=?",(tid,)).fetchone()
+        if not row:return fail("Torneo no encontrado.")
+        t=json.loads(row[0]); cup,r,i=int(f["cup"]),int(f["round"]),int(f["match"])
+        if t.get("draft") or min(cup,r,i)<0:raise ValueError("Eliminatoria no válida.")
+        if "league" in t:
+            if not t.get("cups"):
+                t["cups"]=preview_cups(t)
+                if any(m["score"] is None for day in t["league"] for m in day):
+                    t["qualification_pending"]=True
+                    t["manual_prequalification"]=True
+            rounds=t["cups"][cup]["rounds"]
+        else:
+            if cup!=0:raise ValueError("Competición no válida.")
+            rounds=t["rounds"]
+        if not editable_round(rounds,r):raise ValueError("Solo se pueden editar semifinales y finales.")
+        m=rounds[r][i]
+        if f.get("version")!=result_version(m):raise ValueError("El cruce ha cambiado. Actualiza el panel.")
+        if f.get("mode")=="manual":
+            a,b=f.get("a"),f.get("b")
+            if a not in t["teams"] or b not in t["teams"] or a==b:
+                raise ValueError("Selecciona dos equipos inscritos y distintos.")
+            if not m.get("manual_teams"):
+                m["automatic_slot"]={k:m.get(k) for k in ("a","b","bye")}
+                m["manual_teams"]=True
+            reconcile_slot(c,t,cup,r,i,m,a,b,False,force=True)
+        elif f.get("mode")=="auto" and m.get("manual_teams"):
+            auto=m.pop("automatic_slot")
+            m.pop("manual_teams")
+            reconcile_slot(c,t,cup,r,i,m,auto["a"],auto["b"],bool(auto["bye"]))
+        else:raise ValueError("Acción no válida.")
+        reconcile_rounds(c,t,cup,rounds)
+        if t.get("manual_prequalification") and not any(m.get("manual_teams") for comp in t["cups"] for day in comp["rounds"] for m in day):
+            t["cups"]=[]
+            t.pop("qualification_pending",None)
+            t.pop("manual_prequalification",None)
+        c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(t,ensure_ascii=False),tid))
+        c.commit()
+    except (ValueError,KeyError,IndexError,TypeError) as e:
+        return fail(str(e),tid)
+    finally:c.close()
+    return RedirectResponse(admin_fixture_url(tid,cup,r,i),303)
+
 
 @router.get("/admin/relampagos/historial")
 def result_history(req:Request,id:str,cup:int,round:int,match:int):
@@ -963,7 +1077,7 @@ async def record_result(req:Request):
         if not (0<=a<=99 and 0<=b<=99): raise ValueError("Marcador inválido.")
         tie=f.get("tie")
         if cup!=-1 and a==b and tie not in ("a","b"): raise ValueError("Indica el ganador del desempate.")
-        if cup!=-1 and t.get("qualification_pending"):
+        if not fixture_available(t,cup,m):
             return fail("Completa primero los resultados de grupos para recalcular los cruces.",t["id"])
         correct_result(t,rounds,m,cup,r,i,a,b,tie,c)
         c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(t,ensure_ascii=False),t["id"]))

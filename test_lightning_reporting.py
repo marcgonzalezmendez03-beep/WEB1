@@ -378,6 +378,86 @@ class ReportControls(unittest.TestCase):
         self.assertEqual(self.read()["league"][0][1]["score"],[2,1])
         self.assertNotIn("reset_review",self.read()["league"][0][1])
 
+    def edit_teams(self,cup,r,i,a=None,b=None,mode="manual",client=None,**extra):
+        t=self.read()
+        rounds=(t["cups"] or lightning.preview_cups(t))[cup]["rounds"] if "league" in t else t["rounds"]
+        data={"id":"test","cup":cup,"round":r,"match":i,"mode":mode,
+              "version":lightning.result_version(rounds[r][i]),"csrf":admin_panel.signature("edit-lightning-teams:test")}
+        if a is not None:data["a"]=a
+        if b is not None:data["b"]=b
+        data.update(extra)
+        return (client or self.admin).post("/admin/relampagos/teams",data=data,follow_redirects=False)
+
+    def test_manual_semifinal_and_final_before_qualification_and_automatic_restore(self):
+        t=self.read()
+        self.assertIn("Editar equipos",self.admin.get("/admin/relampagos?torneo=test").text)
+        self.assertEqual(self.edit_teams(0,0,0,"G","H",client=self.client).status_code,401)
+        self.assertEqual(self.edit_teams(0,0,0,"G","G").status_code,400)
+        self.assertEqual(self.edit_teams(0,0,0,"G","Z").status_code,400)
+        self.assertEqual(self.edit_teams(0,0,0,"G","H",csrf="invalid").status_code,403)
+        self.assertEqual(self.read(),t)
+        self.assertEqual(self.edit_teams(0,0,0,"G","H").status_code,303)
+        self.assertEqual(self.edit_teams(0,1,0,"A","B").status_code,303)
+        current=self.read()
+        self.assertTrue(current["qualification_pending"])
+        published=self.admin.get("/api/relampagos").json()["tournaments"][0]
+        self.assertEqual((published["cups"][0]["rounds"][0][0]["a"],published["cups"][0]["rounds"][0][0]["b"]),("G","H"))
+        self.assertIsNone(published["cups"][0]["rounds"][0][1]["a"])
+        self.assertIn("0/0/0",self.admin.get("/api/relampagos/test/report-access").json()["allowed"])
+        m=current["cups"][0]["rounds"][0][0]
+        result=dict(id="test",cup=0,round=0,match=0,a=2,b=0,version=lightning.result_version(m))
+        self.assertEqual(self.admin.post("/admin/relampagos/result",data=result,follow_redirects=False).status_code,303)
+        self.assertEqual(self.read()["cups"][0]["rounds"][1][0]["a"],"A")
+        t=self.read()
+        with closing(lightning.database()) as c,c:
+            for day in t["league"]:
+                for match in day:match.update(score=[1,0],source="Manual")
+            lightning.reconcile_qualification(c,t)
+            c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(t),"test"))
+        self.assertNotIn("qualification_pending",t)
+        self.assertEqual(t["cups"][0]["rounds"][0][0]["score"],[2,0])
+        self.assertEqual(t["cups"][0]["rounds"][1][0]["a"],"A")
+        self.assertEqual(self.edit_teams(0,1,0,mode="auto").status_code,303)
+        self.assertEqual(self.read()["cups"][0]["rounds"][1][0]["a"],"G")
+        self.assertEqual(self.edit_teams(0,0,0,"B","C",version="stale").status_code,400)
+        self.assertEqual(self.edit_teams(0,0,0,"B","C").status_code,303)
+        m=self.read()["cups"][0]["rounds"][0][0]
+        self.assertIsNone(m["score"])
+        self.assertTrue(m["reset_review"])
+        with closing(lightning.database()) as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM lightning_result_audit WHERE tid='test' AND cup=0").fetchone()[0],1)
+
+    def test_manual_teams_all_bracket_formats_and_backup(self):
+        import lightning_recovery
+        original=self.read()
+        for fmt in ("groups","groups_double","1","2","3","knockout"):
+            with self.subTest(format=fmt):
+                t=copy.deepcopy(original)
+                t.update(close="00:00",cup_sizes=None)
+                if fmt in ("groups","groups_double"):
+                    lightning.setup_group_format(t,fmt,self.when)
+                elif fmt=="knockout":
+                    t.pop("league");t.pop("groups")
+                    t["rounds"]=lightning.make_bracket(t["teams"],self.when,20)
+                else:
+                    t.pop("groups");t["sizes"]=lightning.cup_sizes(len(t["teams"]),int(fmt))
+                with closing(lightning.database()) as c,c:
+                    c.execute("UPDATE lightning_tournaments SET payload=? WHERE id=?",(json.dumps(t),"test"))
+                cups=(t.get("cups") or lightning.preview_cups(t)) if "league" in t else [{"rounds":t["rounds"]}]
+                for ci,cup in enumerate(cups):
+                    for r,day in enumerate(cup["rounds"]):
+                        if len(day)<=2:
+                            for i in range(len(day)):
+                                self.assertEqual(self.edit_teams(ci,r,i,"A","B").status_code,303)
+                        else:
+                            self.assertEqual(self.edit_teams(ci,r,0,"A","B").status_code,400)
+                saved=self.read()
+                lightning_recovery.validate(saved,{})
+                for cup in (saved["cups"] if "league" in saved else [{"rounds":saved["rounds"]}]):
+                    for day in cup["rounds"]:
+                        if len(day)<=2:
+                            self.assertTrue(all(m["manual_teams"] for m in day))
+
     def test_reset_suspends_published_cups_until_groups_complete(self):
         t=self.read()
         for day in t["league"]:
