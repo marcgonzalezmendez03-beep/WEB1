@@ -6,6 +6,8 @@ NAV = (
     ("dashboard", "/admin", "Resumen"),
     ("matches", "/admin#partidos", "Partidos"),
     ("tournaments", "/admin/relampagos", "Relámpagos"),
+    ("draft", "/admin/draft", "Draft"),
+    ("intos", "/admin/intos", "INTOS"),
     ("captains", "/admin/capitanes", "Usuarios y clubes"),
     ("roster", "/admin/roster", "Plantilla"),
     ("news", "/admin/news", "Noticias"),
@@ -208,6 +210,8 @@ def dashboard(total, pending):
 </div>
 <h2>Administración del club</h2>
 <div class="admin-actions">
+<a class="admin-tile" href="/admin/draft"><strong>Draft</strong><p>Inscripciones, capitanes y picks.</p><span>Gestionar draft →</span></a>
+<a class="admin-tile" href="/admin/intos"><strong>INTOS</strong><p>Saldo y premios de las cuentas del club.</p><span>Administrar monedas →</span></a>
 <a class="admin-tile" href="/admin/relampagos"><strong>Relámpagos</strong><p>Equipos, sorteos, cruces y resultados.</p><span>Gestionar competiciones →</span></a>
 <a class="admin-tile" href="/admin/capitanes"><strong>Usuarios y clubes</strong><p>Capitanes, aprobaciones y equipos EA.</p><span>Revisar solicitudes →</span></a>
 <a class="admin-tile" href="/admin/roster"><strong>Plantilla</strong><p>Jugadores, dorsales y retratos.</p><span>Gestionar plantilla →</span></a>

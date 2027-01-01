@@ -306,7 +306,7 @@ def profile(req:Request,q:str=""):
         link=c.execute("SELECT * FROM captain_links WHERE username=?",(u,)).fetchone()
         assigned=c.execute("SELECT * FROM tournament_links WHERE club_id=?",(link["club_id"],)).fetchall() if link and link["approved"] else []
         occupied=manager_count(c,link["club_id"]) if link else 0
-    s='<h1>Mi centro de competición</h1><p>Mánager · '+esc(u)+' · <a href="/logout">Cerrar sesión</a></p><article><h2>Vincular equipo de EA SPORTS</h2><p>Hasta tres mánagers por club, con aprobación individual.</p>'
+    s='<div style="display:flex;gap:12px;flex-wrap:wrap"><a href="/?page=intos">Mis INTOS y perfil personal</a><a href="/?page=tienda">Tienda e inventario</a></div><h1>Mi centro de competición</h1><p>Mánager · '+esc(u)+' · <a href="/logout">Cerrar sesión</a></p><article><h2>Vincular equipo de EA SPORTS</h2><p>Hasta tres mánagers por club, con aprobación individual.</p>'
     if link:s+='<div class="captain-club-preview">'+captain_crest_markup(link["club_id"])+'<div><strong>'+esc(link["club_name"])+'</strong><small>EA ID '+esc(link["club_id"])+' · '+("Aprobado" if link["approved"] else "Pendiente de aprobación")+' · '+str(occupied)+'/'+str(MAX_MANAGERS_PER_CLUB)+' mánagers</small></div></div>'
     if link and not link["approved"] and occupied>=MAX_MANAGERS_PER_CLUB:s+='<p>El club tiene todas sus plazas ocupadas. Tu solicitud quedará pendiente hasta que haya una plaza disponible.</p>'
     if not link or not link["approved"]:

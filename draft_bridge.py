@@ -17,19 +17,19 @@ import tempfile
 import threading
 from pathlib import Path
 from urllib.parse import urlsplit
-from http.cookies import SimpleCookie
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from database import database_url
-from admin_panel import authorized
+from admin_panel import authorized, session_user, guard, page, conn
 
 router = APIRouter()
 log = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent
-GET_PATHS = {"state", "session", "intos", "admin/accounts", "admin/intos", "twitch/status", "twitch/callback"}
-POST_PATHS = {"action", "intos", "admin/intos", "admin/link", "twitch/setup", "twitch/eventsub", "account/register", "account/login", "account/logout", "account/profile", "account/twitch-link", "account/link"}
+GET_PATHS = {"state", "session", "admin/accounts", "twitch/status", "twitch/callback"}
+CLUB_GET = {"session": "session", "intos": "intos", "admin/intos": "admin/intos"}
+CLUB_POST = {"intos": "intos", "admin/intos": "admin/intos", "profile": "account/profile", "twitch-link": "account/twitch-link", "ea-link": "account/link"}
+POST_PATHS = {"action", "admin/link", "twitch/setup", "twitch/eventsub"}
 PUBLIC_ORIGIN = "https://p01--los-intocables-fc--rms4yk6fyczc.code.run"
-SESSION_COOKIE = "li_nf_session"
 MAX_DB_BYTES = 64 * 1024 * 1024
 
 
@@ -172,12 +172,30 @@ def same_origin(request):
     return request.headers.get("origin") == "https://" + request.headers.get("host", "")
 
 
+@router.get("/admin/draft")
+def admin_draft(request: Request):
+    guard(request)
+    return page('<div id="club-admin-draft"></div><script type="module" src="/assets/draft-admin.js"></script>', section="draft")
+
+
+@router.get("/admin/intos")
+def admin_intos(request: Request):
+    guard(request)
+    return page('<div id="club-admin-intos"></div><script type="module" src="/assets/draft-admin.js"></script>', section="intos")
+
+
+@router.api_route("/api/club-economy/{path:path}", methods=["GET", "POST"])
 @router.api_route("/draft/api/{path:path}", methods=["GET", "POST"])
 @router.api_route("/draft/demo/api/{path:path}", methods=["GET", "POST"])
 async def draft_api(path: str, request: Request):
     demo = request.url.path.startswith("/draft/demo/")
     method = request.method
-    if path not in (GET_PATHS if method == "GET" else POST_PATHS) or (demo and path not in {"state", "session", "action"}):
+    club = request.url.path.startswith("/api/club-economy/")
+    if club:
+        path = (CLUB_GET if method == "GET" else CLUB_POST).get(path)
+        if not path:
+            return fail("Ruta de club no disponible.", 404)
+    elif path not in (GET_PATHS if method == "GET" else POST_PATHS) or (demo and path not in {"state", "session", "action"}):
         return fail("Ruta de Draft no disponible.", 404)
     event = path == "twitch/eventsub"
     if method == "POST" and not event and not same_origin(request):
@@ -201,12 +219,6 @@ async def draft_api(path: str, request: Request):
         return fail("Host inválido.", 400)
     origin = "https://" + host
     headers = {"Accept": "application/json", "X-Draft-Client-IP": request.client.host if request.client else "unknown"}
-    token = request.cookies.get(SESSION_COOKIE, "")
-    if re.fullmatch(r"[a-f0-9]{64}", token):
-        headers["Cookie"] = "li_session=" + token
-    bearer = request.headers.get("authorization", "")
-    if bearer.startswith("Bearer ") and len(bearer) <= 135:
-        headers["Authorization"] = bearer
     if method == "POST":
         headers["Content-Type"] = "application/json"
         if not event:
@@ -218,8 +230,24 @@ async def draft_api(path: str, request: Request):
     if len(query) > 4000:
         return fail("Consulta demasiado grande.", 400)
     try:
+        # Only the signed club session may establish a player identity. Never
+        # forward legacy draft cookies, client-supplied usernames or bearer keys.
+        admin = bool(authorized(request)) and not event
+        user = session_user(request) if not admin and not event else None
+        if user == "admin":
+            user = None
+        if demo and not admin and method == "POST":
+            return fail("Solo administración puede gestionar la prueba.", 403)
+        if path.startswith("admin/") and not admin:
+            return fail("Acceso de administración requerido.", 403)
+        users = []
+        if club and path == "admin/intos" and method == "GET" and admin:
+            def list_users():
+                with conn() as c:
+                    return [row["username"] for row in c.execute("SELECT username FROM users ORDER BY username").fetchall()]
+            users = await asyncio.to_thread(list_users)
         msg = {"method": method, "url": origin + ("/demo" if demo else "") + "/api/" + path + ("?" + query if query else ""),
-               "headers": headers, "body": body.decode("utf-8"), "admin": bool(authorized(request)) and not event}
+               "headers": headers, "body": body.decode("utf-8"), "admin": admin, "user": user, "users": users}
         result = await asyncio.to_thread(engine.call, msg)
     except UnicodeError:
         return fail("JSON inválido.", 400)
@@ -233,19 +261,6 @@ async def draft_api(path: str, request: Request):
         if destination.scheme == "https" and destination.netloc == host:
             response_headers["Location"] = raw_headers["location"]
     response = Response(result["body"], status_code=result["status"], media_type=raw_headers.get("content-type", "application/json"), headers=response_headers)
-    for raw in result.get("cookies", []):
-        cookies = SimpleCookie()
-        try:
-            cookies.load(raw)
-            if "li_session" not in cookies:
-                continue
-            item = cookies["li_session"]
-            age = max(0, min(int(item["max-age"]), 2592000))
-            if age and not re.fullmatch(r"[a-f0-9]{64}", item.value):
-                continue
-            response.set_cookie(SESSION_COOKIE, item.value, max_age=age, path="/draft", httponly=True, secure=True, samesite="lax")
-        except (ValueError, TypeError):
-            continue
     return response
 
 

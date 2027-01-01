@@ -17,6 +17,7 @@ const input=createInterface({input:process.stdin,crlfDelay:Infinity});
 for await(const line of input){let db;try{
  const m=JSON.parse(line);db=new DatabaseSync(dbPath);db.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS draft_state (id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL DEFAULT 0,data TEXT NOT NULL)');
  const env={DB:adapter(db),ADMIN_KEY:key,...twitch};let result;
+ env.NORTHFLANK_MODE=true;env.NORTHFLANK_USER=m.user||"";env.NORTHFLANK_USERS=m.users||[];
  if(m.operation==='maintain'){let job;await engine.scheduled({},env,{waitUntil(p){job=p}});result={status:200,body:JSON.stringify({result:await job}),headers:[],cookies:[]};}
  else {const h=new Headers(m.headers||{});if(m.admin)h.set('Authorization','Bearer '+key);const request=new Request(m.url,{method:m.method,headers:h,...(m.method==='POST'?{body:m.body||''}:{})});const res=await engine.fetch(request,env);result={status:res.status,body:await res.text(),headers:[...res.headers].filter(([k])=>k!=='set-cookie'),cookies:res.headers.getSetCookie()};}
  db.close();db=null;process.stdout.write(JSON.stringify(result)+'\n');

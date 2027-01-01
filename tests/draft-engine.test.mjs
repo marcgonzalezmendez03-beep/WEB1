@@ -122,3 +122,70 @@ subscriptionState='missing';assert.equal(await runCron(),'pending');assert.equal
 assert.equal(await runCron({...cronEnv,TWITCH_CLIENT_SECRET:undefined}),'not_configured');assert.equal(created,1);
 globalThis.fetch=originalFetch;
 console.log('PASS: EventSub cron leaves enabled/pending subscriptions intact and repairs missing ones');
+
+// Positional selection regression: repeatedly simulate complete demo drafts,
+// including flexible captains. Independent DP verifies all 11 can play a
+// declared position, including the 1 POR, 3 DFC, 3 MC, 2 LAT and 2 DC quota.
+const formation=['POR','DFC','DFC','DFC','LAT','MC','LAT','MC','MC','DC','DC'];
+function canFill(people){
+ let masks=new Set([0]);for(const p of people){const next=new Set();for(const m of masks)for(let i=0;i<formation.length;i++)if(!(m&(1<<i))&&p.positions.includes(formation[i]))next.add(m|(1<<i));masks=next}
+ return masks.size>0
+}
+async function demoAct(type,data={}){return (await ok('/demo/api/action',{type,...data},admin)).state}
+for(let round=0;round<12;round++){
+ let state=await demoAct('resetDemo');
+ assert.equal(state.players.length,30);
+ assert.ok(state.players.every(p=>p.name.includes(' ')&&!/^Demo_|^cp\d|^Jugador/i.test(p.name)));
+ assert.equal(state.teams.length,2);
+ const initialNames=state.players.map(p=>[p.id,p.positions]);
+ state=await demoAct('close');
+ assert.equal(state.status,'closed');
+ state=await demoAct('start');
+ assert.equal(state.teams.every(t=>t.players.length===1),true);
+ assert.equal(state.status,'live');
+ let seen=new Set(state.teams.flatMap(t=>t.players.map(p=>p.id)));
+ while(state.status==='live'){
+  assert.ok(state.offerIds.length>0&&state.offerIds.length<=5);
+  assert.equal(state.offerFallback,false,'balanced demo must never need an emergency slot');
+  const current=state.teams[state.draftOrder[state.picks.length]];
+  for(const id of state.offerIds){
+    const player=state.players.find(p=>p.id===id);
+    assert.ok(!seen.has(id));
+    assert.ok(canFill([...current.players,player]),'candidate must fit declared role');
+  }
+  // Alternate arbitrary captain selections with the automatic recommendation.
+  state=round%2===0?await demoAct('auto'):await demoAct('pick',{id:state.offerIds.at(-1)});
+  const picked=state.picks.at(-1);assert.ok(!seen.has(picked.id));seen.add(picked.id);
+ }
+ assert.equal(state.picks.length,20);
+ assert.equal(state.teams.every(t=>t.players.length===11&&canFill(t.players)),true);
+ assert.equal(seen.size,22);
+ assert.equal(state.players.length-seen.size,8);
+ assert.deepEqual(state.players.map(p=>[p.id,p.positions]),initialNames);
+}
+let demoState=await demoAct('resetDemo');
+demoState=await demoAct('close');
+demoState=await demoAct('manualAdd',{name:'Joel Cabrera',positions:['LAT','MC']});
+assert.equal(demoState.players.length,31);
+assert.equal(demoState.status,'closed');
+demoState=await demoAct('start');
+demoState=await demoAct('manualAdd',{name:'Pau Domènech',positions:['POR']});
+assert.equal(demoState.players.length,32);
+assert.equal(demoState.status,'live');
+assert.equal((await request('/demo/api/action',{type:'manualAdd',name:'Pau Domènech',positions:['POR']},admin)).status,400);
+assert.ok(!(await publicState()).players.some(p=>p.name==='Pau Domènech'));
+console.log('PASS: 12 drafts of 30 realistic fictional names, 240 picks, two complete 3-5-2 lineups each, no forced positions; closed registration, late manual additions and demo isolation');
+// A deliberately unbalanced pool: defer emergency turns until every compatible
+// slot that can be filled from the remaining pool has been used.
+let extreme=await demoAct('resetDemo');
+for(const p of extreme.players.filter(p=>!p.positions.includes('MC')))extreme=await demoAct('remove',{id:p.id});
+for(let i=0;i<22;i++)extreme=await demoAct('manualAdd',{name:'Medio Prueba '+(i+1),positions:['MC']});
+extreme=await demoAct('start');
+let emergency=false;
+while(extreme.status==='live'){
+ if(extreme.offerFallback)emergency=true;
+ else assert.equal(emergency,false,'compatible turns must precede emergency turns');
+ extreme=await demoAct('auto');
+}
+assert.ok(emergency);assert.equal(extreme.teams.every(t=>t.players.length===11),true);
+console.log('PASS: shortage defers out-of-position picks until compatible turns are exhausted');

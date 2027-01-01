@@ -299,7 +299,7 @@ if DIST.exists():
         target = (folder / asset).resolve()
         headers = {'Cache-Control': 'no-store, max-age=0'}
         if target.is_relative_to(folder) and target.is_file():
-            return FileResponse(target, headers=headers if asset == 'app.js' else None)
+            return FileResponse(target, headers=headers if asset in ('app.js', 'draft-admin.js') else None)
         if '/' not in asset and asset.startswith('index-') and asset.endswith('.js') and (folder / 'app.js').is_file():
             return RedirectResponse('/assets/app.js', status_code=307, headers=headers)
         raise HTTPException(404, 'Asset not found')
