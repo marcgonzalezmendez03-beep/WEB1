@@ -8,3 +8,10 @@ binding = "DB"
 database_name = "intocables-draft"
 database_id = "7b7d5343-7fab-49c4-8456-a6bcddbe4705"
 migrations_dir = "drizzle"
+
+[vars]
+TWITCH_PUBLIC_ORIGIN = "https://los-intocables-draft.losintocablesfc.workers.dev"
+DRAFT_PUBLIC_URL = "https://p01--los-intocables-fc--rms4yk6fyczc.code.run/?page=draft"
+
+[triggers]
+crons = ["*/15 * * * *"]

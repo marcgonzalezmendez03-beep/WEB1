@@ -100,3 +100,24 @@ console.log('PASS: all roulette bet types, exact payout and daily limit, rare ti
  assert.equal(db.prepare('SELECT count(*) n FROM draft_twitch_links WHERE twitch_id IS NOT NULL').get().n,2);
  assert.ok(html.includes('Vincular Twitch al perfil'));
  console.log('PASS: verified Twitch proof, wrong sender, one-time code, expired code, unique stable Twitch ID, captain preservation, one registration, positions, CSRF, reserved names, admin role, unlink withdrawal');
+
+// Scheduled repair (mocked Twitch; never performs real API requests).
+const originalFetch=globalThis.fetch;
+let subscriptionState='enabled',created=0;
+globalThis.fetch=async (url,options={})=>{
+ const u=new URL(url);
+ if(u.hostname==='id.twitch.tv')return Response.json({access_token:'test-app-token',expires_in:3600});
+ if(u.pathname==='/helix/eventsub/subscriptions'){
+  if(options.method==='POST'){created++;const b=JSON.parse(options.body);assert.equal(b.transport.callback,'https://los-intocables-draft.losintocablesfc.workers.dev/api/twitch/eventsub');assert.equal(b.condition.broadcaster_user_id,'channel1');return Response.json({}, {status:202})}
+  return Response.json({data:subscriptionState==='enabled'?[{status:'enabled',condition:{broadcaster_user_id:'channel1',user_id:'bot1'},transport:{callback:'https://los-intocables-draft.losintocablesfc.workers.dev/api/twitch/eventsub'}}]:subscriptionState==='pending'?[{status:'webhook_callback_verification_pending',condition:{broadcaster_user_id:'channel1',user_id:'bot1'},transport:{callback:'https://los-intocables-draft.losintocablesfc.workers.dev/api/twitch/eventsub'}}]:[],pagination:{}});
+ }
+ throw Error('Unexpected mocked request');
+};
+const cronEnv={...env,TWITCH_CLIENT_SECRET:'fixture-secret'};
+async function runCron(e=cronEnv){let task;await worker.scheduled({},e,{waitUntil(p){task=p}});return await task}
+assert.equal(await runCron(),'enabled');assert.equal(created,0);
+subscriptionState='pending';assert.equal(await runCron(),'webhook_callback_verification_pending');assert.equal(created,0);
+subscriptionState='missing';assert.equal(await runCron(),'pending');assert.equal(created,1);
+assert.equal(await runCron({...cronEnv,TWITCH_CLIENT_SECRET:undefined}),'not_configured');assert.equal(created,1);
+globalThis.fetch=originalFetch;
+console.log('PASS: EventSub cron leaves enabled/pending subscriptions intact and repairs missing ones');
