@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from http.cookies import SimpleCookie
 import httpx
 from fastapi import APIRouter, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 router = APIRouter()
 DEFAULT_ORIGIN = "https://los-intocables-draft.losintocablesfc.workers.dev"
@@ -27,20 +27,13 @@ def worker_origin():
 def fail(message, status=503):
     return JSONResponse({"error":message}, status_code=status, headers={"Cache-Control":"no-store"})
 
-@router.get("/draft/original")
-def original():
-    try:
-        return RedirectResponse(worker_origin()+"/#draft", status_code=302)
-    except ValueError:
-        return fail("Configura el origen del Draft.")
-
 @router.get("/draft/app")
 @router.get("/draft/demo")
 @router.get("/draft/obs")
 @router.get("/draft/demo/obs")
 def draft_frontend():
     root = Path(__file__).resolve().parent
-    target = root / "dist" / "draft" / "index.html"
+    target = root / "dist" / "draft.html"
     if not target.is_file():
         return fail("El cliente del Draft no se ha compilado.")
     return FileResponse(target, headers={"Cache-Control":"no-store", "X-Content-Type-Options":"nosniff", "Content-Security-Policy":"frame-ancestors 'self'; base-uri 'self'; object-src 'none'", "Referrer-Policy":"same-origin"})
