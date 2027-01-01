@@ -20,10 +20,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m compileall -q main.py admin_panel.py fc27_importer.py sync.py
+      - run: python -m compileall -q main.py admin_panel.py fc27_importer.py sync.py ea_clubs.py lightning.py captains.py monid_free.py
       - run: pip install -r requirements.txt
       - run: python -c "import main; print('FastAPI import OK')"
-      - run: python -m unittest test_lightning
+      - run: python -m unittest test_lightning test_monid_free test_relampagos_pro
       - name: Verify recovered match history
         run: |
           MATCHES_DB_PATH=/tmp/history-test.sqlite3 python - <<'PY'

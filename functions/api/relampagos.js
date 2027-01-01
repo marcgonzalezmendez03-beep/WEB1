@@ -5,6 +5,6 @@ export async function onRequestGet({env}) {
   if(!r.ok)throw Error("Backend unavailable");
   const data=await r.json();
   if(!Array.isArray(data.tournaments))throw Error("Invalid response");
-  return Response.json(data,{headers:{"Cache-Control":"no-store"}});
+  return Response.json({...data,backend_origin:new URL(origin).origin},{headers:{"Cache-Control":"no-store"}});
  }catch{return Response.json({error:"Torneos no disponibles"},{status:502});}
 }

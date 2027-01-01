@@ -47,3 +47,46 @@ Cada consulta verifica en tiempo real que el endpoint pertenece a una lista perm
 Los resultados públicos son informativos, no fuentes oficiales verificadas. Cambios del texto de una página pueden ser causados por elementos dinámicos y no confirman cambios de horario ni resultados. La caché y el historial de detección de cambios se conservan en memoria por proceso; tras reiniciar se establece una nueva referencia. El flujo requiere credenciales en el hosting y acceso de red a api.monid.ai.
 
 Pruebas del módulo (sin red ni gasto): `python -m unittest test_monid_free`.
+
+## Relámpagos Pro · EA Clubs + Monid (sin gasto)
+
+La web ofrece un centro de competición en `/?page=relampagos`: calendario, tablas,
+cuadros, participantes, progreso y origen de cada acta. La actualización pública
+se realiza cada 30 segundos. Los torneos anteriores mantienen su formato.
+
+- **Administración:** `/admin/relampagos` permite crear la liguilla original o un formato
+  opcional de 8/16 equipos en dos grupos (todos contra todos dentro del grupo).
+  En Champions: 1.º A vs 2.º B y 1.º B vs 2.º A. En 16 equipos, Europa: 5.º A vs
+  6.º B y viceversa; en 8, 3.º A vs 4.º B y viceversa. Solo semifinales y final.
+  Los partidos posteriores disputados protegen sus antecedentes ante reinicios.
+- **Vinculación:** en `/admin/capitanes`, un administrador puede buscar y vincular el ID
+  exacto de cada club en EA incluso antes de aprobar a sus capitanes.
+- **Resultados:** el importador usa `fc-clubs-api` con los datos públicos del sitio EA
+  Clubs, y consulta el JSON directo si el cliente no está disponible. Conserva las
+  estadísticas ya importadas y los partidos históricos. No es una API oficial
+  documentada por EA; cada tipo de partido expone las últimas diez actas disponibles.
+  Para el torneo, el sincronizador solo confirma automáticamente un único partido con
+  ambos IDs exactos y marcador coherente dentro del margen horario. Si EA solo devuelve
+  `timestamp`, exige que el ID, marcador y hora coincidan en las respuestas de ambos
+  clubes y que ninguna otra jornada programada sea compatible con esa hora.
+  Si hay varios candidatos, falta coincidencia o una eliminatoria acaba en empate,
+  el administrador debe elegir y confirmar el acta. Un ID de partido no se
+  puede utilizar en dos encuentros. Los reinicios exigen nueva revisión.
+- **Monid:** desde el encuentro, el botón **Monid gratis** consulta la URL pública EA
+  mediante TinyFish `/free/fetch` y solo acepta JSON de partidos si corresponde a la
+  URL exacta y supera las mismas validaciones. No se aplica automáticamente ni recurre
+  a ningún endpoint de pago. Si TinyFish devuelve texto transformado/bloqueado o datos
+  incompletos, se rechazan; queda disponible EA directo o acta manual. La consulta
+  requiere la clave de Monid ya descrita arriba. Scouting: búsqueda gratuita de
+  referencias en EA, SpotXI, EAFCStats y VPG, sin publicar sus resultados como actas.
+- **Entorno del backend:** `FC27_CLUB_ID=5360`, `EA_PLATFORM=common-gen5`
+  (PS5/Series/PC, único modo verificado por la biblioteca), `FC27_REFRESH_SECONDS=300`
+  o mayor, `MONID_API_KEY` en los secretos del servicio. No introducir claves en
+  GitHub ni en VITE. Mantener el valor existente de `MATCHES_DB_PATH` y su almacenamiento
+  persistente (este módulo usa SQLite; no migra ninguna base de datos).
+  Si se publica desde Cloudflare Pages, configurar `MATCH_API_ORIGIN` con el origen
+  HTTPS del backend activo (por ejemplo, el dominio del servicio Northflank).
+- **Diagnóstico:** `/api/matches/import/status` informa del origen por tipo de partido;
+  `/api/relampagos/sync/status` (admin) informa de verificaciones/revisiones y errores.
+- **Pruebas offline:** `python -m unittest test_lightning test_monid_free test_relampagos_pro`
+  y `npm run build`. Ninguna prueba usa credenciales ni ejecuta consultas de pago.

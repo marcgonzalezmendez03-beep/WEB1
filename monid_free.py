@@ -28,7 +28,7 @@ SOURCES = {
     "VPG": "https://virtualprogaming.com/league/quinta-division-c",
     "Bronze Zero": "https://virtualprogaming.com/league/superliga-zero-spain",
 }
-DOMAINS = "eafcstats.es,virtualprogaming.com"
+DOMAINS = "eafcstats.es,virtualprogaming.com,spotxi.app,proclubs.ea.com"
 CACHE_SECONDS = 1800
 _state = {}
 _cache = {}
@@ -261,16 +261,16 @@ def csrf(request):
     return hashlib.sha256(request.cookies.get("intocables_admin", "").encode()).hexdigest()
 
 
-def dashboard(request, results=None, message=""):
+def dashboard(request, results=None, message="", rival=""):
     token = csrf(request)
     form = '<form method="post"><input type="hidden" name="csrf" value="' + token + '">'
     status = "Activo · solo gratuito" if configured() else "Desactivado · configura MONID_API_KEY en el servidor"
     body = '<h1>Monid · Centro de datos</h1><p>' + esc(status) + ' · límite 0 USD</p><p><a href="/admin">Volver al panel</a> · <a href="/?page=media">Media Hub</a></p>'
     if message:
         body += '<article role="status">' + esc(message) + '</article>'
-    body += '<article><h2>Scouting de rivales</h2><p>Resultados de búsqueda, no estadísticas oficiales verificadas.</p>' + form + '<input name="rival" maxlength="80" required placeholder="Nombre del club"><button name="action" value="search">Buscar</button></form>'
+    body += '<article><h2>Scouting de rivales</h2><p>Resultados de búsqueda, no estadísticas oficiales verificadas.</p>' + form + '<input name="rival" maxlength="80" required placeholder="Nombre del club" value="'+esc(rival[:80])+'"><button name="action" value="search">Buscar</button></form>'
     for item in results or []:
-        url = safe_url(item.get("url"), ["eafcstats.es", "virtualprogaming.com"])
+        url = safe_url(item.get("url"), ["eafcstats.es", "virtualprogaming.com", "spotxi.app", "proclubs.ea.com"])
         if url:
             body += '<p><a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(short(item.get("title"), 180)) + '</a><br><small>' + esc(short(item.get("snippet"), 500)) + '</small></p>'
     body += '</article><article><h2>Monitor de competiciones</h2><p>Comprobación cada 30 minutos. Una variación de página no confirma un resultado ni un cambio de horario.</p>' + form + '<button name="action" value="monitor">Comprobar fuentes</button></form>'
@@ -287,9 +287,9 @@ def dashboard(request, results=None, message=""):
 
 
 @router.get("/admin/monid")
-async def admin_monid(request: Request):
+async def admin_monid(request: Request, rival: str = ""):
     guard(request)
-    return dashboard(request)
+    return dashboard(request,rival=rival)
 
 
 @router.post("/admin/monid")
@@ -314,7 +314,7 @@ async def admin_monid_post(request: Request):
             if results is None:
                 raise MonidError("Formato de búsqueda no reconocido.")
             results = results[:10]
-            return dashboard(request, results, "Sin coincidencias." if not results else "")
+            return dashboard(request, results, "Sin coincidencias." if not results else "",rival=rival)
         raise HTTPException(400, "Acción desconocida.")
     except MonidError as exc:
         return dashboard(request, message=str(exc))
