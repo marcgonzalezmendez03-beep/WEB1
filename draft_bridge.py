@@ -33,6 +33,15 @@ PUBLIC_ORIGIN = "https://p01--los-intocables-fc--rms4yk6fyczc.code.run"
 MAX_DB_BYTES = 64 * 1024 * 1024
 
 
+def twitch_credentials():
+    """Use a complete dedicated pair, or reuse the club's existing Twitch app."""
+    draft_id = os.getenv("DRAFT_TWITCH_CLIENT_ID", "").strip()
+    draft_secret = os.getenv("DRAFT_TWITCH_CLIENT_SECRET", "").strip()
+    if draft_id or draft_secret:
+        return (draft_id, draft_secret) if draft_id and draft_secret else ("", "")
+    return (os.getenv("TWITCH_CLIENT_ID", "").strip(), os.getenv("TWITCH_CLIENT_SECRET", "").strip())
+
+
 def fail(message, status=503):
     return JSONResponse({"error": message}, status_code=status, headers={"Cache-Control": "no-store"})
 
@@ -69,12 +78,11 @@ class LocalDraft:
         env = {"PATH": os.getenv("PATH", "/usr/local/bin:/usr/bin:/bin"),
                "DRAFT_INTERNAL_KEY": secrets.token_hex(32),
                "DRAFT_PUBLIC_ORIGIN": os.getenv("DRAFT_PUBLIC_ORIGIN", PUBLIC_ORIGIN)}
-        for name in ("DRAFT_TWITCH_CLIENT_ID", "DRAFT_TWITCH_CLIENT_SECRET", "DRAFT_TWITCH_EVENT_SECRET"):
-            if os.getenv(name):
-                env[name] = os.environ[name]
-        if not (env.get("DRAFT_TWITCH_CLIENT_ID") and env.get("DRAFT_TWITCH_CLIENT_SECRET")):
-            env.pop("DRAFT_TWITCH_CLIENT_ID", None)
-            env.pop("DRAFT_TWITCH_CLIENT_SECRET", None)
+        client_id, client_secret = twitch_credentials()
+        if client_id and client_secret:
+            env.update(DRAFT_TWITCH_CLIENT_ID=client_id, DRAFT_TWITCH_CLIENT_SECRET=client_secret)
+        if os.getenv("DRAFT_TWITCH_EVENT_SECRET"):
+            env["DRAFT_TWITCH_EVENT_SECRET"] = os.environ["DRAFT_TWITCH_EVENT_SECRET"]
         self.process = subprocess.Popen(["node", "--max-old-space-size=96", str(ROOT / "draft_server" / "service.mjs"), str(self.path)],
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, bufsize=0)
 
@@ -267,7 +275,7 @@ async def draft_api(path: str, request: Request):
 async def periodic():
     # Auto-repair an authorized Twitch webhook directly from Northflank. No
     # paid APIs or old Draft server. Without credentials no outbound calls.
-    if not (os.getenv("DRAFT_TWITCH_CLIENT_ID") and os.getenv("DRAFT_TWITCH_CLIENT_SECRET")):
+    if not all(twitch_credentials()):
         return
     while True:
         try:
@@ -275,3 +283,4 @@ async def periodic():
         except Exception as exc:
             log.error("Draft Twitch maintenance failed (%s)", type(exc).__name__)
         await asyncio.sleep(60)
+

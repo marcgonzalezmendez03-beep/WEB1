@@ -8,7 +8,18 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import admin_panel
 from admin_panel import signature, user_session
-from draft_bridge import router, engine
+from draft_bridge import router, engine, twitch_credentials
+
+class TwitchCredentialTests(unittest.TestCase):
+    def test_existing_pair_and_dedicated_pair(self):
+        existing = {"TWITCH_CLIENT_ID": "club-id", "TWITCH_CLIENT_SECRET": "club-secret"}
+        with patch.dict(os.environ, existing, clear=True):
+            self.assertEqual(twitch_credentials(), ("club-id", "club-secret"))
+        with patch.dict(os.environ, {**existing, "DRAFT_TWITCH_CLIENT_ID": "draft-id", "DRAFT_TWITCH_CLIENT_SECRET": "draft-secret"}, clear=True):
+            self.assertEqual(twitch_credentials(), ("draft-id", "draft-secret"))
+        with patch.dict(os.environ, {**existing, "DRAFT_TWITCH_CLIENT_ID": "draft-id"}, clear=True):
+            self.assertEqual(twitch_credentials(), ("", ""))
+
 
 class NativeDraftTests(unittest.TestCase):
     def setUp(self):
@@ -100,3 +111,4 @@ class NativeDraftTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

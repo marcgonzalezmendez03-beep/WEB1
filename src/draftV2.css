@@ -9,3 +9,6 @@
 .dv .dv-stream-link a:hover{background:#9146ff;color:#fff}
 .dv .dv-stream-link a:focus-visible{outline:2px solid #d6bbff;outline-offset:3px}
 @media(max-width:420px){.dv .dv-stream-link a{padding:12px 15px;flex-wrap:wrap}}
+
+
+.dv-chat-commands{border-color:#8260b4!important;background:linear-gradient(145deg,#292241,#17283b)!important}.dv-chat-heading,.dv-chat-heading>div{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.dv-chat-heading{justify-content:space-between;margin-bottom:8px}.dv-chat-heading svg{color:#c4a4ff}.dv-chat-heading a{color:#e2d4ff;display:inline-flex;gap:6px;align-items:center;font-weight:700}.dv-chat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:8px;margin:12px 0}.dv-chat-grid>div{display:flex;flex-direction:column;gap:3px;padding:10px 12px;border:1px solid #55466d;background:#131c2c;border-radius:8px;min-width:0}.dv-chat-grid code{font:700 13px/1.5 ui-monospace,monospace;color:#e3c9ff;overflow-wrap:anywhere}.dv-chat-grid span{color:#b5c5d8;font-size:12px}

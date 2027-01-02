@@ -30,6 +30,9 @@ assert.equal(await twitch.getAttribute('href'),'https://www.twitch.tv/losintocab
 assert.equal(await twitch.getAttribute('target'),'_blank');
 assert.equal(await twitch.getAttribute('rel'),'noopener noreferrer');
 assert.equal(await twitch.isVisible(),true);
+await draft.getByRole('heading',{name:'Comandos de Twitch'}).waitFor();
+for(const cmd of ['!draft','!entrar portero','!entrar defensa','!entrar medio','!entrar carr','!entrar dc','!entrar medio dc','!salir','!vincular CÓDIGO'])assert.equal(await draft.locator('.dv-chat-grid').getByText(cmd,{exact:true}).count(),1);
+
 await draft.getByRole('heading',{name:'El draft comienza en'}).waitFor();
 assert.equal(await draft.getByRole('timer').locator('b').count(),4);
 assert.equal(await draft.getByRole('button',{name:'Guardar hora'}).count(),0);
@@ -62,3 +65,4 @@ assert.equal(page.frames().length,1);
 await browser.close();
 console.log('PASS: native Draft without iframe or economy, club session, navigation, responsive width, separate store, lifecycle and OBS');
 })().catch(e=>{console.error(e);process.exit(1)});
+

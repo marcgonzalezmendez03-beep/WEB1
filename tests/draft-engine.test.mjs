@@ -11,7 +11,7 @@ const root='https://draft.example';
 const admin={Authorization:'Bearer '+env.ADMIN_KEY};
 async function request(path,body,headers={}){const res=await worker.fetch(new Request(root+path,{method:body===undefined?'GET':'POST',headers:{...headers,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)}),env);return {status:res.status,data:await res.json(),headers:res.headers}}
 async function ok(path,body,headers){const r=await request(path,body,headers);assert.equal(r.status,200,JSON.stringify(r.data));return r.data}
-let seq=0;async function chat(name,user,msg){const id='event-'+(++seq),ts=new Date(Date.now()+seq).toISOString(),raw=JSON.stringify({subscription:{type:'channel.chat.message',condition:{broadcaster_user_id:'channel1'}},event:{broadcaster_user_id:'channel1',chatter_user_login:name,chatter_user_id:user,message:{text:msg}}});const headers={'Twitch-Eventsub-Message-Id':id,'Twitch-Eventsub-Message-Timestamp':ts,'Twitch-Eventsub-Message-Type':'notification','Twitch-Eventsub-Message-Signature':'sha256='+createHmac('sha256',env.TWITCH_EVENT_SECRET).update(id+ts+raw).digest('hex')};const res=await worker.fetch(new Request(root+'/api/twitch/eventsub',{method:'POST',headers,body:raw}),env);assert.equal(res.status,204)}
+let seq=0;async function chat(name,user,msg,chatEnv=env){const id='event-'+(++seq),ts=new Date(Date.now()+seq).toISOString(),raw=JSON.stringify({subscription:{type:'channel.chat.message',condition:{broadcaster_user_id:'channel1'}},event:{broadcaster_user_id:'channel1',chatter_user_login:name,chatter_user_id:user,message:{text:msg}}});const headers={'Twitch-Eventsub-Message-Id':id,'Twitch-Eventsub-Message-Timestamp':ts,'Twitch-Eventsub-Message-Type':'notification','Twitch-Eventsub-Message-Signature':'sha256='+createHmac('sha256',env.TWITCH_EVENT_SECRET).update(id+ts+raw).digest('hex')};const res=await worker.fetch(new Request(root+'/api/twitch/eventsub',{method:'POST',headers,body:raw}),chatEnv);assert.equal(res.status,204)}
 const publicState=()=>ok('/api/state');
 await ok('/api/action',{type:'open'},admin);
 await chat('mgmendez2121','t1','!entrar medio');
@@ -104,7 +104,7 @@ console.log('PASS: all roulette bet types, exact payout and daily limit, rare ti
 
 // Scheduled repair (mocked Twitch; never performs real API requests).
 const originalFetch=globalThis.fetch;
-let subscriptionState='enabled',created=0;
+let subscriptionState='enabled',created=0,chatReplies=[];
 globalThis.fetch=async (url,options={})=>{
  const u=new URL(url);
  if(u.hostname==='id.twitch.tv')return Response.json({access_token:'test-app-token',expires_in:3600});
@@ -112,6 +112,7 @@ globalThis.fetch=async (url,options={})=>{
   if(options.method==='POST'){created++;const b=JSON.parse(options.body);assert.equal(b.transport.callback,'https://draft.example/draft/api/twitch/eventsub');assert.equal(b.condition.broadcaster_user_id,'channel1');return Response.json({}, {status:202})}
   return Response.json({data:subscriptionState==='enabled'?[{status:'enabled',condition:{broadcaster_user_id:'channel1',user_id:'bot1'},transport:{callback:'https://draft.example/draft/api/twitch/eventsub'}}]:subscriptionState==='pending'?[{status:'webhook_callback_verification_pending',condition:{broadcaster_user_id:'channel1',user_id:'bot1'},transport:{callback:'https://draft.example/draft/api/twitch/eventsub'}}]:[],pagination:{}});
  }
+ if(u.pathname==='/helix/chat/messages'){chatReplies.push(JSON.parse(options.body));return Response.json({data:[{is_sent:true}]})}
  throw Error('Unexpected mocked request');
 };
 const cronEnv={...env,TWITCH_CLIENT_ID:'fixture-client',TWITCH_CLIENT_SECRET:'fixture-secret',TWITCH_PUBLIC_ORIGIN:'https://draft.example'};
@@ -120,6 +121,11 @@ assert.equal(await runCron(),'enabled');assert.equal(created,0);
 subscriptionState='pending';assert.equal(await runCron(),'webhook_callback_verification_pending');assert.equal(created,0);
 subscriptionState='missing';assert.equal(await runCron(),'pending');assert.equal(created,1);
 assert.equal(await runCron({...cronEnv,TWITCH_CLIENT_SECRET:undefined}),'not_configured');assert.equal(created,1);
+const beforeHelp=await publicState();
+await chat('viewer','viewer-id','!draft',{...cronEnv,DRAFT_PUBLIC_URL:'https://draft.example/?page=draft'});
+assert.equal(chatReplies.length,1);assert.match(chatReplies[0].message,/https:\/\/draft\.example\/\?page=draft/);
+assert.match(chatReplies[0].message,/!entrar medio dc/);assert.match(chatReplies[0].message,/!salir/);
+assert.deepEqual((await publicState()).players,beforeHelp.players);
 globalThis.fetch=originalFetch;
 console.log('PASS: EventSub cron leaves enabled/pending subscriptions intact and repairs missing ones');
 
@@ -189,3 +195,4 @@ while(extreme.status==='live'){
 }
 assert.ok(emergency);assert.equal(extreme.teams.every(t=>t.players.length===11),true);
 console.log('PASS: shortage defers out-of-position picks until compatible turns are exhausted');
+
