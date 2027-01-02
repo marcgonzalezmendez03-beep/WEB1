@@ -46,10 +46,14 @@ jobs:
       - run: |
           python3 -m http.server 4179 --bind 127.0.0.1 --directory dist >/tmp/frontend-server.log 2>&1 &
           node tests/lightning-bracket.cjs
+          node tests/draft-engine.test.mjs
+          node tests/draft-admin-wizard.cjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: knockout-visual-check
-          path: /tmp/ko-*.png
+          name: northflank-visual-check
+          path: |
+            /tmp/ko-*.png
+            /tmp/draft-wizard-*.png
           if-no-files-found: ignore
 
