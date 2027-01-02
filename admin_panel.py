@@ -2,8 +2,8 @@
 import os, sqlite3, secrets, hmac, hashlib, time, json, html
 from pathlib import Path
 from fastapi import APIRouter, Request, HTTPException
-from fastapi.responses import HTMLResponse, RedirectResponse
-from pydantic import BaseModel
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
+from pydantic import BaseModel, Field
 
 router = APIRouter()
 DB = os.getenv("MATCHES_DB_PATH", "/tmp/intocables_matches.sqlite3")
@@ -22,9 +22,11 @@ DEFAULT_ROSTER = [['ADRIAN','POR','1','/players/adrian-gk-20261229.webp'],['GERA
 LEAGUES = {"vpg":"VPG 5ª División", "afj":"AFJ 4ª División", "bronze":"Bronze Zero", "friendly":"Amistosos"}
 
 # Automatic league assignment: verified team names and Madrid local match time.
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 import unicodedata
+import re
+from contextlib import closing
 
 LEAGUE_SLOTS = {"bronze": (22*60+20,), "afj": (22*60+40,), "vpg": (23*60,23*60+20)}
 COMPETITION_DATA = Path(__file__).resolve().parent / "data"
@@ -312,7 +314,9 @@ def page(content, section=None):
         return HTMLResponse(shell(content, section), headers={"Cache-Control": "no-store"})
     return HTMLResponse("""<!doctype html><html lang="es"><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8"><title>Los Intocables · Control Center</title><style>
     *{box-sizing:border-box}body{background:#0b0c10;color:#f5f5f6;font:14px system-ui,sans-serif;margin:0}a{color:#e8c479;text-decoration:none}a:hover{text-decoration:underline}button,input,select,textarea{font:inherit}button,a,input,select,summary{outline-offset:4px}main{max-width:1180px;margin:auto;padding:28px 20px 60px}.admin-top{border-bottom:1px solid #ffffff15;background:#101116}.admin-top-inner{max-width:1180px;margin:auto;padding:16px 20px;display:flex;align-items:center;gap:12px}.admin-mark{display:grid;place-items:center;width:40px;height:40px;border:1px solid #d5b36c;border-radius:10px;color:#e8c479;font-weight:900}.admin-brand{font-weight:900;letter-spacing:1px}.admin-brand small{display:block;color:#a6a6af;font-size:10px;letter-spacing:2px;margin-top:3px}.admin-top a{margin-left:auto;font-size:12px}h1{font-size:clamp(25px,4vw,36px);margin:0 0 8px;letter-spacing:-1px}h2,h3{margin-top:0}p{line-height:1.55}small{color:#aaaab5}article{background:#15171e;border:1px solid #ffffff15;border-radius:12px;padding:18px;margin:12px 0}input,select,button,textarea{padding:10px 12px;border-radius:8px;border:1px solid #ffffff26;background:#20232b;color:#fff;max-width:100%}button{background:#dfbd78;color:#17130a;border:0;cursor:pointer;font-weight:750}button:hover{background:#f2d69b}form{display:flex;gap:9px;flex-wrap:wrap;align-items:center}.admin-intro{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:24px}.admin-intro p{color:#a6a6af;margin:0}.admin-out{font-size:12px;color:#aaa}.admin-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:20px 0 28px}.admin-tile{min-width:0;background:linear-gradient(145deg,#1d2027,#14161b);border:1px solid #ffffff19;border-radius:13px;padding:20px;color:white;display:flex;flex-direction:column;gap:10px;min-height:145px;text-decoration:none}.admin-tile:hover{border-color:#e8c479;text-decoration:none}.admin-tile .tag{color:#e8c479;letter-spacing:1.5px;font-size:10px;font-weight:800}.admin-tile strong{font-size:20px}.admin-tile p{margin:0;color:#a7a7b3;font-size:12px}.admin-tile span:last-child{margin-top:auto;color:#e8c479;font-size:12px;font-weight:800}.admin-fold{border:1px solid #ffffff20;background:#14161b;border-radius:12px;margin-top:14px;overflow:hidden}.admin-fold summary{display:flex;gap:14px;align-items:center;cursor:pointer;padding:18px 20px;list-style:none}.admin-fold summary::-webkit-details-marker{display:none}.admin-fold summary::after{content:"+";font-size:24px;color:#e8c479;margin-left:auto}.admin-fold[open] summary::after{content:"−"}.admin-fold summary strong{font-size:16px}.admin-fold summary small{display:block;margin-top:4px}.admin-count{background:#272931;color:#ddd;padding:5px 9px;border-radius:6px;font-size:11px;white-space:nowrap}.admin-fold-body{padding:16px;border-top:1px solid #ffffff14}.admin-toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:15px 0}.admin-toolbar input{flex:1;min-width:160px}.admin-match{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,280px);align-items:center;gap:12px;border:1px solid #ffffff12;background:#1a1c23;border-radius:9px;padding:12px;margin:7px 0}.admin-match[hidden]{display:none}.admin-match strong{overflow-wrap:anywhere;display:block;margin-bottom:4px}.admin-match .score{font-size:20px;font-weight:900;white-space:nowrap}.admin-match form{justify-content:flex-end}.admin-match form select{flex:1;min-width:100px;font-size:12px}.admin-match form button{font-size:12px}.admin-note{color:#a8a8b1;font-size:12px;margin-top:0}.admin-tools{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.admin-empty{color:#aaa;padding:12px}@media(max-width:640px){main{padding:20px 12px 40px}.admin-top-inner{padding:12px}.admin-actions{grid-template-columns:1fr 1fr;gap:8px}.admin-tile{padding:12px;min-height:125px}.admin-tile strong{font-size:16px}.admin-fold summary{padding:15px 12px}.admin-fold-body{padding:10px}.admin-match{grid-template-columns:minmax(0,1fr) auto}.admin-match form{grid-column:1/-1}.admin-match form select{width:auto}.admin-intro h1{font-size:28px}}
-    body{background:radial-gradient(ellipse at 85% 0%,#39302266,transparent 40%),#0b0d12;color:#f6f2e9}.admin-top{background:#0b0d12e8;backdrop-filter:blur(15px)}main{padding-top:44px}h1{font-size:clamp(32px,5vw,52px);font-weight:850;letter-spacing:-.045em}h2{letter-spacing:-.025em}article,.admin-tile,.admin-fold{border-radius:22px;background:linear-gradient(145deg,#20242e,#14171e);border-color:#e7c78025;box-shadow:0 12px 30px #0002}article{padding:clamp(18px,3vw,30px)}.admin-tile{min-height:180px;padding:24px;transition:transform .2s,border-color .2s}.admin-tile:hover{transform:translateY(-3px)}.admin-tile strong{font-size:24px;letter-spacing:-.035em}.admin-mark{border-radius:50%;background:#e7c78016}button{border-radius:30px;padding:12px 20px;background:#e7c780}input,select,textarea{border-radius:12px;background:#0d1017;padding:12px}.admin-match{border-radius:15px}.admin-fold summary{padding:22px}.admin-intro{margin-bottom:32px}@media(max-width:640px){.admin-tile{min-height:145px;padding:14px}.admin-tile strong{font-size:18px}main{padding-top:24px}.admin-fold summary{padding:15px}}@media(prefers-reduced-motion:reduce){.admin-tile{transition:none}}</style></head><body><header class="admin-top"><div class="admin-top-inner"><div class="admin-mark">LI</div><div class="admin-brand">LOS INTOCABLES FC<small>CONTROL CENTER</small></div><a href="/">Web oficial ↗</a></div></header><main>"""+content+"</main></body></html>")
+    body{background:radial-gradient(ellipse at 85% 0%,#39302266,transparent 40%),#0b0d12;color:#f6f2e9}.admin-top{background:#0b0d12e8;backdrop-filter:blur(15px)}main{padding-top:44px}h1{font-size:clamp(32px,5vw,52px);font-weight:850;letter-spacing:-.045em}h2{letter-spacing:-.025em}article,.admin-tile,.admin-fold{border-radius:22px;background:linear-gradient(145deg,#20242e,#14171e);border-color:#e7c78025;box-shadow:0 12px 30px #0002}article{padding:clamp(18px,3vw,30px)}.admin-tile{min-height:180px;padding:24px;transition:transform .2s,border-color .2s}.admin-tile:hover{transform:translateY(-3px)}.admin-tile strong{font-size:24px;letter-spacing:-.035em}.admin-mark{border-radius:50%;background:#e7c78016}button{border-radius:30px;padding:12px 20px;background:#e7c780}input,select,textarea{border-radius:12px;background:#0d1017;padding:12px}.admin-match{border-radius:15px}.admin-fold summary{padding:22px}.admin-intro{margin-bottom:32px}@media(max-width:640px){.admin-tile{min-height:145px;padding:14px}.admin-tile strong{font-size:18px}main{padding-top:24px}.admin-fold summary{padding:15px}}@media(prefers-reduced-motion:reduce){.admin-tile{transition:none}}
+    .admin-top-inner{flex-wrap:wrap}.admin-top-inner .admin-home{display:flex;align-items:center;gap:12px;margin:0;color:#f6f2e9}.admin-top-inner .club-return-nav{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto}.admin-top-inner .club-return-nav a{margin:0;padding:9px 11px;border:1px solid #e7c78028;border-radius:8px;color:#ebd5a5;font-size:13px;font-weight:650;white-space:nowrap}.admin-top-inner .club-return-nav a:hover,.admin-top-inner .club-return-nav a:focus-visible{background:#e7c7801a;text-decoration:none;border-color:#e7c780}.admin-top-inner .club-return-nav .draft-return{background:#e7c780;color:#17130a;border-color:#e7c780}.admin-top-inner .club-return-nav .draft-return:hover{background:#f6d894;color:#17130a}@media(max-width:720px){.admin-top-inner .club-return-nav{margin-left:0;width:100%;gap:5px}.admin-top-inner .club-return-nav a{padding:9px 10px}}
+    </style></head><body><header class="admin-top"><div class="admin-top-inner"><a class="admin-home" href="/" aria-label="Volver al inicio"><div class="admin-mark">LI</div><div class="admin-brand">LOS INTOCABLES FC<small>CLUBES PRO</small></div></a><nav class="club-return-nav" aria-label="Navegación principal"><a href="/">Inicio</a><a class="draft-return" href="/?page=draft">Draft</a><a href="/?page=relampagos">Relámpagos</a><a href="/perfil">Mi perfil</a><a href="/?page=intos">INTOS</a><a href="/?page=tienda">Tienda</a></nav></div></header><main>"""+content+"</main></body></html>")
 @router.get("/admin",response_class=HTMLResponse)
 def panel(req:Request):
     if not authorized(req):
@@ -406,23 +410,36 @@ def session_user(req):
             return username
     except (ValueError,TypeError):pass
     return None
-def auth_page(message="", mode="login"):
+_RETURN_PAGES = frozenset({"noticias","logros","rendimiento","historial","competiciones","clasificaciones","partidos","relampagos","draft","intos","tienda","plantilla","alineacion"})
+def login_destination(value=""):
+    if value in ("/", "/perfil"):
+        return value
+    if isinstance(value,str):
+        if value.startswith("/?page=") and value[7:] in _RETURN_PAGES:
+            return value
+        if re.fullmatch(r"/relampagos/partido/[A-Za-z0-9_-]{1,128}/-?\d{1,4}/\d{1,4}/\d{1,4}",value):
+            return value
+    return "/"
+
+def auth_page(message="", mode="login", return_to=""):
     alert='<p role="alert" class="auth-error">'+html.escape(message)+'</p>' if message else ''
-    return page("""<style>.auth-shell{max-width:440px;margin:clamp(20px,7vh,80px) auto}.auth-shell article{padding:32px}.auth-shell h1{font-size:36px}.auth-shell form{display:grid;gap:14px}.auth-shell label{display:grid;gap:6px;color:#ddd}.auth-shell input{width:100%}.auth-tabs{display:flex;gap:8px;margin:24px 0}.auth-tabs button{flex:1;background:#242833;color:#eee}.auth-tabs button[aria-selected=true]{background:#e7c780;color:#15110c}.auth-error{color:#ffb1a6}.auth-shell [hidden]{display:none!important}.auth-shell small{line-height:1.5}</style><div class="auth-shell"><a href="/">← Volver a la web</a><article><small>LOS INTOCABLES FC · CLUBES PRO</small><h1>Tu cuenta.</h1><p>Cada club puede tener hasta tres mánagers aprobados. Accede con tu propia cuenta para gestionar sus partidos.</p><div class="auth-tabs"><button type="button" id="login-tab" onclick="switchAuth('login')">Iniciar sesión</button><button type="button" id="register-tab" onclick="switchAuth('register')">Crear usuario</button></div>"""+alert+"""<form id="login-form" method="post" action="/login"><label>Usuario<input name="username" required maxlength="32" autocomplete="username"></label><label>Contraseña<input name="password" type="password" required autocomplete="current-password"></label><button>Iniciar sesión →</button></form><form id="register-form" method="post" action="/register" hidden><label>Usuario<input name="username" required minlength="3" maxlength="32" autocomplete="username"></label><label>Contraseña<input name="password" type="password" minlength="8" maxlength="256" required autocomplete="new-password"></label><small>Con 8 caracteres es suficiente. Puedes usar más si quieres.</small><button>Crear mi cuenta →</button></form></article></div><script>function switchAuth(mode){for(const k of ['login','register']){document.getElementById(k+'-form').hidden=k!==mode;document.getElementById(k+'-tab').setAttribute('aria-selected',String(k===mode))}}switchAuth('"""+("register" if mode=="register" else "login")+"""');</script>""")
+    next_field='<input type="hidden" name="next" value="'+html.escape(login_destination(return_to),quote=True)+'">'
+    return page("""<style>.auth-shell{max-width:440px;margin:clamp(20px,7vh,80px) auto}.auth-shell article{padding:32px}.auth-shell h1{font-size:36px}.auth-shell form{display:grid;gap:14px}.auth-shell label{display:grid;gap:6px;color:#ddd}.auth-shell input{width:100%}.auth-tabs{display:flex;gap:8px;margin:24px 0}.auth-tabs button{flex:1;background:#242833;color:#eee}.auth-tabs button[aria-selected=true]{background:#e7c780;color:#15110c}.auth-error{color:#ffb1a6}.auth-shell [hidden]{display:none!important}.auth-shell small{line-height:1.5}</style><div class="auth-shell"><a href="/">← Volver a la web</a><article><small>LOS INTOCABLES FC · CLUBES PRO</small><h1>Tu cuenta.</h1><p>Una cuenta para acceder al Draft, Relámpagos, INTOS y tu perfil. Vincular un club es opcional, solo si quieres gestionar sus partidos como capitán.</p><div class="auth-tabs"><button type="button" id="login-tab" onclick="switchAuth('login')">Iniciar sesión</button><button type="button" id="register-tab" onclick="switchAuth('register')">Crear usuario</button></div>"""+alert+"""<form id="login-form" method="post" action="/login">"""+next_field+"""<label>Usuario<input name="username" required maxlength="32" autocomplete="username"></label><label>Contraseña<input name="password" type="password" required autocomplete="current-password"></label><button>Iniciar sesión →</button></form><form id="register-form" method="post" action="/register" hidden><label>Usuario<input name="username" required minlength="3" maxlength="32" autocomplete="username"></label><label>Contraseña<input name="password" type="password" minlength="8" maxlength="256" required autocomplete="new-password"></label><small>Con 8 caracteres es suficiente. Puedes usar más si quieres.</small><button>Crear mi cuenta →</button></form></article></div><script>function switchAuth(mode){for(const k of ['login','register']){document.getElementById(k+'-form').hidden=k!==mode;document.getElementById(k+'-tab').setAttribute('aria-selected',String(k===mode))}}switchAuth('"""+("register" if mode=="register" else "login")+"""');</script>""")
 @router.get("/login")
-def login_page(req:Request):
+def login_page(req:Request, next:str=""):
     user=session_user(req)
-    if user:return RedirectResponse("/admin" if user=="admin" else "/perfil",status_code=303)
-    return auth_page()
+    if user:return RedirectResponse("/admin" if user=="admin" else login_destination(next),status_code=303)
+    return auth_page(return_to=next)
 @router.post("/login")
 async def user_login(req:Request):
     from urllib.parse import parse_qs
     d=parse_qs((await req.body()).decode())
     username=d.get("username",[""])[0].strip().lower()
     password=d.get("password",[""])[0]
+    destination=login_destination(d.get("next",[""])[0])
     if username=="admin":
         if not valid_admin_password(password):
-            return auth_page("Usuario o contraseña incorrectos")
+            return auth_page("Usuario o contraseña incorrectos",return_to=destination)
         expiry=str(int(time.time()+8*3600))
         resp=RedirectResponse("/admin",status_code=303)
         resp.set_cookie("intocables_admin",expiry+"."+signature(expiry),httponly=True,secure=True,samesite="lax",max_age=28800)
@@ -430,8 +447,8 @@ async def user_login(req:Request):
         with conn() as c:
             user=c.execute("SELECT salt,password_hash FROM users WHERE username=?",(username,)).fetchone()
         if not user or not hmac.compare_digest(hash_password(password,user["salt"]),user["password_hash"]):
-            return auth_page("Usuario o contraseña incorrectos")
-        resp=RedirectResponse("/perfil",status_code=303)
+            return auth_page("Usuario o contraseña incorrectos",return_to=destination)
+        resp=RedirectResponse(destination,status_code=303)
     resp.set_cookie("intocables_user",user_session(username),httponly=True,secure=True,samesite="lax",max_age=28800)
     return resp
 @router.post("/register")
@@ -447,9 +464,63 @@ async def register(req:Request):
     try:
         with conn() as c:c.execute("INSERT INTO users(username,salt,password_hash) VALUES(?,?,?)",(username,salt,hash_password(password,salt)))
     except sqlite3.IntegrityError:return auth_page("Ese usuario ya existe", "register")
-    resp=RedirectResponse("/perfil",status_code=303)
+    resp=RedirectResponse("/",status_code=303)
     resp.set_cookie("intocables_user",user_session(username),httponly=True,secure=True,samesite="lax",max_age=28800)
     return resp
+
+# Independent display-only schedule. Never call the draft engine or its actions:
+# this table lives in the club DB and is keyed by the displayed draft edition.
+class DraftCountdownInput(BaseModel):
+    edition: int = Field(ge=1,le=1_000_000)
+    localTime: str = Field(max_length=16)
+
+def countdown_epoch(local_time):
+    if not local_time:
+        return None
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}",local_time):
+        raise HTTPException(400,"Introduce una fecha y hora válidas de Madrid.")
+    try:
+        dt=datetime.fromisoformat(local_time)
+        if not 2000<=dt.year<=2100:raise ValueError()
+        tz=ZoneInfo("Europe/Madrid")
+        first=dt.replace(tzinfo=tz,fold=0)
+        second=dt.replace(tzinfo=tz,fold=1)
+        if first.utcoffset()!=second.utcoffset() or first.astimezone(timezone.utc).astimezone(tz).replace(tzinfo=None)!=dt:
+            raise ValueError()
+        return int(first.timestamp()*1000)
+    except ValueError:
+        raise HTTPException(400,"Fecha u hora no válida o ambigua en Madrid. Elige otra hora.")
+
+def countdown_db():
+    from database import connect
+    Path(DB).parent.mkdir(parents=True,exist_ok=True)
+    c=connect(DB)
+    try:
+        c.execute("CREATE TABLE IF NOT EXISTS draft_display_schedule (edition INTEGER PRIMARY KEY, local_time TEXT NOT NULL, starts_at BIGINT)")
+        return c
+    except Exception:
+        c.close()
+        raise
+
+@router.get("/api/draft-countdown")
+def public_draft_countdown(edition:int):
+    if not 1<=edition<=1_000_000:raise HTTPException(400,"Edición inválida.")
+    with closing(countdown_db()) as c,c:
+        row=c.execute("SELECT local_time,starts_at FROM draft_display_schedule WHERE edition=?",(edition,)).fetchone()
+    return JSONResponse({"edition":edition,"localTime":row[0] if row else "", "startsAt":row[1] if row else None},headers={"Cache-Control":"no-store"})
+
+@router.post("/api/draft-countdown")
+def save_draft_countdown(data:DraftCountdownInput, req:Request):
+    guard(req)
+    if req.headers.get("origin")!="https://"+req.headers.get("host",""):
+        raise HTTPException(403,"Origen no autorizado.")
+    starts_at=countdown_epoch(data.localTime)
+    if starts_at is not None and starts_at<=int(time.time()*1000):
+        raise HTTPException(400,"La hora prevista debe estar en el futuro.")
+    with closing(countdown_db()) as c,c:
+        c.execute("INSERT INTO draft_display_schedule(edition,local_time,starts_at) VALUES(?,?,?) ON CONFLICT(edition) DO UPDATE SET local_time=excluded.local_time,starts_at=excluded.starts_at",(data.edition,data.localTime,starts_at))
+    return JSONResponse({"edition":data.edition,"localTime":data.localTime,"startsAt":starts_at},headers={"Cache-Control":"no-store"})
+
 @router.get("/api/auth/me")
 def current_user(req:Request):
     username=session_user(req)
